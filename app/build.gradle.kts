@@ -73,6 +73,11 @@ android {
   }
 }
 
+// Keep the Robolectric Android SDK download on the canonical Central endpoint in CI.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
