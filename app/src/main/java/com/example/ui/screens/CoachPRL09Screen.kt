@@ -24,7 +24,7 @@ fun CoachPRL09Screen(vm: CoachPRL09ViewModel = viewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Coach PRL09", style = MaterialTheme.typography.headlineMedium)
-        Text("As métricas exibidas ao Coach são calculadas pelo app. A IA interpreta os dados, mas não deve inventar números ausentes.")
+        Text("As sugestões deste Coach são calculadas neste aparelho. Não enviam seu histórico para uma IA.")
         state.context?.let { c ->
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
@@ -50,7 +50,20 @@ fun CoachPRL09Screen(vm: CoachPRL09ViewModel = viewModel()) {
             enabled = !state.isLoading,
             modifier = Modifier.fillMaxWidth()
         ) { Text("GERAR SESSÃO ADAPTADA") }
-        state.generatedWorkout?.let { plan -> Text(plan.toString()) }
+        state.generatedWorkout?.let { plan ->
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(plan.title, style = MaterialTheme.typography.titleMedium)
+                    Text("${plan.durationMinutes} min estimados · Ajuste a carga antes de treinar.")
+                    Text(plan.description)
+                    plan.exercises.forEachIndexed { index, exercise ->
+                        val reps = exercise.sets.firstOrNull()?.reps
+                        Text("${index + 1}. ${exercise.exerciseName}", style = MaterialTheme.typography.titleSmall)
+                        Text("${exercise.sets.size} séries${reps?.let { " × $it" }.orEmpty()} · ${exercise.targetRestSeconds} s de descanso")
+                    }
+                }
+            }
+        }
         if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
