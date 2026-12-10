@@ -456,7 +456,7 @@ fun OutdoorActivityHistoryCard(
 fun getOutdoorCardioIcon(type: CardioType): ImageVector {
     return when (type) {
         CardioType.BICICLETA_INDOOR -> Icons.AutoMirrored.Filled.DirectionsBike
-        CardioType.CAMINHADA_ESTEIRA -> Icons.AutoMirrored.Filled.DirectionsWalk
+        CardioType.CARDIO_EM_CASA, CardioType.CAMINHADA_ESTEIRA -> Icons.AutoMirrored.Filled.DirectionsWalk
         CardioType.CAMINHADA_AR_LIVRE -> Icons.Default.Park
         CardioType.CORRIDA -> Icons.AutoMirrored.Filled.DirectionsRun
         CardioType.TRILHA -> Icons.Default.Landscape
