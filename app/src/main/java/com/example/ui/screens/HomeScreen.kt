@@ -7,6 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -19,11 +22,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +53,6 @@ import com.example.ui.components.AIWorkoutGeneratorDialog
 import com.example.ui.components.ActiveCardioTrackerModal
 import com.example.ui.components.AppSideDrawer
 import com.example.ui.components.DataExportDialog
-import com.example.ui.components.DateUtils
 import com.example.ui.components.DayProgressStatus
 import com.example.ui.components.EssentialMetricsRow
 import com.example.ui.components.FullWorkoutHistorySheet
@@ -65,11 +68,6 @@ import com.example.ui.components.UserProfileDialog
 import com.example.ui.components.WeeklyProgressCard
 import com.example.ui.components.WorkoutReminderDialog
 import com.example.ui.components.WorkoutSubstitutionDialog
-import com.example.ui.components.InitialAssessmentDialog
-import com.example.ui.components.CycleReassessmentDialog
-import com.example.data.model.CycleReassessment
-import com.example.data.model.InitialAssessment
-import com.example.data.model.FitnessGoal
 import com.example.ui.theme.LilacAccent
 import com.example.ui.theme.PurpleDarkest
 import com.example.ui.theme.TextPrimary
@@ -99,17 +97,6 @@ fun HomeScreen(
 ) {
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val homeEquipmentProfile by viewModel.homeEquipmentProfile.collectAsStateWithLifecycle()
-    val activeTrainingCycle by viewModel.activeTrainingCycle.collectAsStateWithLifecycle()
-    var showInitialAssessment by remember { mutableStateOf(activeTrainingCycle == null) }
-    var assessmentDismissed by remember { mutableStateOf(false) }
-    var showCycleReassessment by remember { mutableStateOf(false) }
-    // O ciclo é de 12 semanas. A reavaliação só é liberada ao completar
-    // a semana 12 (nunca a cada duas semanas).
-    LaunchedEffect(activeTrainingCycle?.id, activeTrainingCycle?.startedAtEpochDay) {
-        val cycle = activeTrainingCycle ?: return@LaunchedEffect
-        val elapsedWeek = cycle.elapsedWeek(DateUtils.todayEpochDay())
-        if (elapsedWeek >= cycle.durationWeeks) showCycleReassessment = true
-    }
     val activeWorkout by viewModel.activeWorkout.collectAsStateWithLifecycle()
     val activeCardio by viewModel.activeCardio.collectAsStateWithLifecycle()
     val workoutSessions by viewModel.allWorkoutSessions.collectAsStateWithLifecycle()
@@ -202,7 +189,11 @@ fun HomeScreen(
     val currentWeekEpochs = remember(currentWeekDays) { currentWeekDays.map { it.toEpochDay() }.toSet() }
 
     val completedWorkouts = workoutSessions.filter { it.status == SessionStatus.COMPLETED }
-    val realWeeklyDone = completedWorkouts.count { it.dateEpochDay in currentWeekEpochs }
+    val realWeeklyDone = completedWorkouts.asSequence()
+        .map { it.dateEpochDay }
+        .filter { it in currentWeekEpochs }
+        .distinct()
+        .count()
     val weeklyGoalTarget = userProfile?.weeklyGoalDays?.takeIf { it > 0 } ?: 5
 
     // Escolhe template favorito ou sugerido do dia
@@ -345,6 +336,27 @@ fun HomeScreen(
                         onSelectWorkout = onNavigateToWorkouts,
                         onConfigureData = { showProfileDialog = true }
                     )
+                }
+
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Treine no seu ritmo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Escolha o treino de hoje ou organize sua agenda.", color = TextSecondary, fontSize = 13.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(onClick = onNavigateToWorkouts, modifier = Modifier.weight(1f)) {
+                                Text("Meus treinos", color = TextPrimary)
+                            }
+                            OutlinedButton(onClick = onNavigateToAgenda, modifier = Modifier.weight(1f)) {
+                                Text("Agenda", color = TextPrimary)
+                            }
+                        }
+                    }
                 }
 
                 // ==========================================
@@ -635,28 +647,6 @@ fun HomeScreen(
             onViewAiFeedback = { aiFeedback ->
                 selectedSessionAiFeedback = aiFeedback
                 showAiDialog = true
-            }
-        )
-    }
-
-    if (showInitialAssessment && !assessmentDismissed && activeTrainingCycle == null) {
-        InitialAssessmentDialog(
-            onDismiss = { assessmentDismissed = true; showInitialAssessment = false },
-            onSubmit = { age, sex, height, weight, goal, level, days ->
-                viewModel.createInitialAssessment(InitialAssessment(age = age, sex = sex, heightCm = height, weightKg = weight, goal = goal, fitnessLevel = level, availableDays = days))
-                assessmentDismissed = true
-                showInitialAssessment = false
-            }
-        )
-    }
-    if (showCycleReassessment && activeTrainingCycle != null) {
-        CycleReassessmentDialog(
-            initialWeight = userProfile?.currentWeightKg ?: 0.0,
-            onDismiss = { showCycleReassessment = false },
-            onStartSecondCycle = { weight, level, goal, notes ->
-                viewModel.saveCycleReassessment(CycleReassessment(cycleId = activeTrainingCycle!!.id, weightKg = weight, fitnessLevel = level, goal = goal, notes = notes))
-                viewModel.archiveActiveCycle()
-                showCycleReassessment = false
             }
         )
     }
