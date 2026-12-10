@@ -3,7 +3,6 @@ package com.example.util
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.health.connect.client.HealthConnectClient
@@ -16,6 +15,7 @@ import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -25,10 +25,11 @@ import androidx.health.connect.client.units.Mass
 import com.example.data.model.CardioSession
 import com.example.data.model.CardioType
 import com.example.data.model.WorkoutSession
+import com.example.data.model.SessionStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
@@ -38,6 +39,15 @@ enum class HealthConnectAvailability {
     NOT_SUPPORTED
 }
 
+enum class HealthMetricStatus { AVAILABLE, NO_DATA, NO_PERMISSION, UNAVAILABLE }
+
+data class HealthConnectExternalWorkout(
+    val sourcePackage: String,
+    val title: String?,
+    val startedAt: Instant,
+    val durationMinutes: Long
+)
+
 data class HealthConnectDailyMetrics(
     val steps: Long = 0,
     val totalCaloriesBurned: Double = 0.0,
@@ -45,7 +55,9 @@ data class HealthConnectDailyMetrics(
     val averageHeartRateBpm: Int? = null,
     val latestWeightKg: Double? = null,
     val isConnected: Boolean = false,
-    val lastSyncTimeMillis: Long = 0L
+    val lastSyncTimeMillis: Long = 0L,
+    val statuses: Map<String, HealthMetricStatus> = emptyMap(),
+    val externalWorkouts: List<HealthConnectExternalWorkout> = emptyList()
 )
 
 data class HeartRateSample(
@@ -66,29 +78,32 @@ class HealthConnectManager(private val context: Context) {
         private const val TAG = "HealthConnectManager"
         const val HEALTH_CONNECT_PACKAGE = "com.google.android.apps.healthdata"
 
-        val REQUIRED_PERMISSIONS = setOf(
-            HealthPermission.getReadPermission(ExerciseSessionRecord::class),
-            HealthPermission.getWritePermission(ExerciseSessionRecord::class),
-            HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
-            HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class),
-            HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
-            HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
-            HealthPermission.getReadPermission(HeartRateRecord::class),
-            HealthPermission.getReadPermission(StepsRecord::class),
-            HealthPermission.getReadPermission(DistanceRecord::class),
-            HealthPermission.getWritePermission(DistanceRecord::class),
-            HealthPermission.getReadPermission(WeightRecord::class),
-            HealthPermission.getWritePermission(WeightRecord::class)
-        )
-    }
+        val READ_EXERCISE = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+        val READ_STEPS = HealthPermission.getReadPermission(StepsRecord::class)
+        val READ_TOTAL_ENERGY = HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
+        val READ_ACTIVE_ENERGY = HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
+        val READ_HEART_RATE = HealthPermission.getReadPermission(HeartRateRecord::class)
+        val READ_WEIGHT = HealthPermission.getReadPermission(WeightRecord::class)
+        val WRITE_EXERCISE = HealthPermission.getWritePermission(ExerciseSessionRecord::class)
+        val WRITE_ACTIVE_ENERGY = HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class)
+        val WRITE_DISTANCE = HealthPermission.getWritePermission(DistanceRecord::class)
+        val WRITE_WEIGHT = HealthPermission.getWritePermission(WeightRecord::class)
 
-    private val healthConnectClient: HealthConnectClient? by lazy {
-        if (checkAvailability() == HealthConnectAvailability.AVAILABLE) {
-            HealthConnectClient.getOrCreate(context)
-        } else {
-            null
+        val DASHBOARD_PERMISSIONS = setOf(READ_EXERCISE, READ_STEPS, READ_TOTAL_ENERGY, READ_ACTIVE_ENERGY, READ_HEART_RATE, READ_WEIGHT)
+        val SUPPORTED_PERMISSIONS = DASHBOARD_PERMISSIONS + setOf(WRITE_EXERCISE, WRITE_ACTIVE_ENERGY, WRITE_DISTANCE, WRITE_WEIGHT)
+
+        fun exportPermissions(hasEnergy: Boolean, hasDistance: Boolean): Set<String> = buildSet {
+            add(WRITE_EXERCISE)
+            if (hasEnergy) add(WRITE_ACTIVE_ENERGY)
+            if (hasDistance) add(WRITE_DISTANCE)
         }
     }
+
+    private val healthConnectClient: HealthConnectClient?
+        get() = if (checkAvailability() == HealthConnectAvailability.AVAILABLE) {
+            // Recheck after users install/update Health Connect without killing FitPr09.
+            HealthConnectClient.getOrCreate(context)
+        } else null
 
     fun checkAvailability(): HealthConnectAvailability {
         return try {
@@ -108,22 +123,15 @@ class HealthConnectManager(private val context: Context) {
         return PermissionController.createRequestPermissionResultContract()
     }
 
-    suspend fun hasAllPermissions(): Boolean = withContext(Dispatchers.IO) {
-        val client = healthConnectClient ?: return@withContext false
-        try {
-            val granted = client.permissionController.getGrantedPermissions()
-            REQUIRED_PERMISSIONS.all { it in granted }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error checking granted permissions", e)
-            false
-        }
-    }
+    /** Legacy name retained for callers. An individually granted capability is usable. */
+    suspend fun hasAllPermissions(): Boolean = getGrantedPermissions().any { it in SUPPORTED_PERMISSIONS }
 
     suspend fun getGrantedPermissions(): Set<String> = withContext(Dispatchers.IO) {
         val client = healthConnectClient ?: return@withContext emptySet()
         try {
             client.permissionController.getGrantedPermissions()
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
             Log.e(TAG, "Error retrieving granted permissions", e)
             emptySet()
         }
@@ -140,77 +148,35 @@ class HealthConnectManager(private val context: Context) {
         }
     }
 
-    /**
-     * Writes a strength workout session to Health Connect
-     */
     suspend fun writeStrengthWorkoutSession(session: WorkoutSession): Result<String> = withContext(Dispatchers.IO) {
-        val client = healthConnectClient ?: return@withContext Result.failure(Exception("Health Connect não disponível"))
+        val client = healthConnectClient ?: return@withContext Result.failure(IllegalStateException("Health Connect não disponível"))
+        val grants = getGrantedPermissions()
+        if (session.status != SessionStatus.COMPLETED) return@withContext Result.failure(IllegalArgumentException("Treino não concluído"))
+        if (WRITE_EXERCISE !in grants) return@withContext Result.failure(SecurityException("Autorize o envio de treinos."))
         try {
-            val startInstant = Instant.ofEpochMilli(session.startTimeMillis)
-            val durationSecs = if (session.durationSeconds > 0) session.durationSeconds else 3600
-            val endInstant = if (session.endTimeMillis > session.startTimeMillis) {
+            val start = Instant.ofEpochMilli(session.startTimeMillis)
+            val end = if (session.endTimeMillis > session.startTimeMillis) {
                 Instant.ofEpochMilli(session.endTimeMillis)
-            } else {
-                startInstant.plusSeconds(durationSecs.toLong())
-            }
-
-            val zoneOffset = ZoneId.systemDefault().rules.getOffset(startInstant)
-
-            val exerciseRecord = ExerciseSessionRecord(
-                startTime = startInstant,
-                startZoneOffset = zoneOffset,
-                endTime = endInstant,
-                endZoneOffset = zoneOffset,
-                exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
-                title = session.title,
-                notes = buildString {
-                    append("Carga total: ${session.totalWeightLiftedKg.toInt()} kg | ")
-                    append("Local: ${session.location} | ")
-                    if (session.notes.isNotBlank()) append("Notas: ${session.notes}")
-                }
+            } else start.plusSeconds(session.durationSeconds.coerceAtLeast(1).toLong())
+            exportSession(
+                client, grants, "strength", session.id, start, end,
+                ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
+                session.title, session.estimatedCalories.toDouble(), null
             )
-
-            val recordsToInsert = mutableListOf<androidx.health.connect.client.records.Record>(exerciseRecord)
-
-            // Add estimated calories if available
-            if (session.estimatedCalories > 0) {
-                val caloriesRecord = TotalCaloriesBurnedRecord(
-                    startTime = startInstant,
-                    startZoneOffset = zoneOffset,
-                    endTime = endInstant,
-                    endZoneOffset = zoneOffset,
-                    energy = Energy.calories(session.estimatedCalories.toDouble())
-                )
-                val activeCaloriesRecord = ActiveCaloriesBurnedRecord(
-                    startTime = startInstant,
-                    startZoneOffset = zoneOffset,
-                    endTime = endInstant,
-                    endZoneOffset = zoneOffset,
-                    energy = Energy.calories(session.estimatedCalories.toDouble())
-                )
-                recordsToInsert.add(caloriesRecord)
-                recordsToInsert.add(activeCaloriesRecord)
-            }
-
-            val response = client.insertRecords(recordsToInsert)
-            Result.success(response.recordIdsList.firstOrNull() ?: "synced")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error writing strength workout session", e)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w(TAG, "Unable to export strength workout", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * Writes a cardio session (running, indoor cycling, walking, football) to Health Connect
-     */
     suspend fun writeCardioSession(session: CardioSession): Result<String> = withContext(Dispatchers.IO) {
-        val client = healthConnectClient ?: return@withContext Result.failure(Exception("Health Connect não disponível"))
+        val client = healthConnectClient ?: return@withContext Result.failure(IllegalStateException("Health Connect não disponível"))
+        val grants = getGrantedPermissions()
+        if (WRITE_EXERCISE !in grants) return@withContext Result.failure(SecurityException("Autorize o envio de treinos."))
         try {
-            val startInstant = Instant.ofEpochMilli(session.timestampMillis)
-            val durationSecs = session.durationMinutes * 60L
-            val endInstant = startInstant.plusSeconds(durationSecs)
-            val zoneOffset = ZoneId.systemDefault().rules.getOffset(startInstant)
-
+            val start = Instant.ofEpochMilli(session.timestampMillis)
+            val end = start.plusSeconds(session.durationMinutes.coerceAtLeast(1) * 60L)
             val exerciseType = when (session.type) {
                 CardioType.CORRIDA -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
                 CardioType.TRILHA -> ExerciseSessionRecord.EXERCISE_TYPE_HIKING
@@ -221,215 +187,222 @@ class HealthConnectManager(private val context: Context) {
                 CardioType.ELIPTICO -> ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL
                 CardioType.HIIT -> ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING
             }
-
-            val exerciseRecord = ExerciseSessionRecord(
-                startTime = startInstant,
-                startZoneOffset = zoneOffset,
-                endTime = endInstant,
-                endZoneOffset = zoneOffset,
-                exerciseType = exerciseType,
-                title = session.type.title,
-                notes = "Intensidade: ${session.intensity.label}. ${session.notes}"
+            exportSession(
+                client, grants, "cardio", session.id, start, end, exerciseType, session.type.title,
+                session.caloriesBurned.toDouble(), session.distanceKm
             )
-
-            val recordsToInsert = mutableListOf<androidx.health.connect.client.records.Record>(exerciseRecord)
-
-            if (session.caloriesBurned > 0) {
-                recordsToInsert.add(
-                    TotalCaloriesBurnedRecord(
-                        startTime = startInstant,
-                        startZoneOffset = zoneOffset,
-                        endTime = endInstant,
-                        endZoneOffset = zoneOffset,
-                        energy = Energy.calories(session.caloriesBurned.toDouble())
-                    )
-                )
-                recordsToInsert.add(
-                    ActiveCaloriesBurnedRecord(
-                        startTime = startInstant,
-                        startZoneOffset = zoneOffset,
-                        endTime = endInstant,
-                        endZoneOffset = zoneOffset,
-                        energy = Energy.calories(session.caloriesBurned.toDouble())
-                    )
-                )
-            }
-
-            if (session.distanceKm != null && session.distanceKm > 0) {
-                recordsToInsert.add(
-                    DistanceRecord(
-                        startTime = startInstant,
-                        startZoneOffset = zoneOffset,
-                        endTime = endInstant,
-                        endZoneOffset = zoneOffset,
-                        distance = Length.meters(session.distanceKm * 1000.0)
-                    )
-                )
-            }
-
-            val response = client.insertRecords(recordsToInsert)
-            Result.success(response.recordIdsList.firstOrNull() ?: "synced")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error writing cardio session", e)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w(TAG, "Unable to export cardio workout", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * Writes weight measurement to Health Connect (e.g. from app body metrics)
-     */
+    private suspend fun exportSession(
+        client: HealthConnectClient,
+        grants: Set<String>,
+        kind: String,
+        id: Long,
+        start: Instant,
+        end: Instant,
+        exerciseType: Int,
+        title: String,
+        activeEnergyKcal: Double,
+        distanceKm: Double?
+    ): Result<String> {
+        val rules = ZoneId.systemDefault().rules
+        val startOffset = rules.getOffset(start)
+        val endOffset = rules.getOffset(end)
+        val metadata = { metric: String ->
+            healthExportMetadata(kind, id, start.toEpochMilli(), metric)
+        }
+        val records = mutableListOf<androidx.health.connect.client.records.Record>(
+            ExerciseSessionRecord(
+                startTime = start, startZoneOffset = startOffset,
+                endTime = end, endZoneOffset = endOffset,
+                exerciseType = exerciseType, title = title,
+                metadata = metadata("exercise")
+            )
+        )
+        if (WRITE_ACTIVE_ENERGY in grants && activeEnergyKcal.isFinite() && activeEnergyKcal > 0) {
+            records.add(ActiveCaloriesBurnedRecord(
+                startTime = start, startZoneOffset = startOffset, endTime = end, endZoneOffset = endOffset,
+                energy = healthConnectActiveEnergy(activeEnergyKcal), metadata = metadata("active-energy")
+            ))
+        }
+        // An exercise estimate is not a total-energy record; writing both can mislead daily totals.
+        if (WRITE_DISTANCE in grants && distanceKm != null && distanceKm.isFinite() && distanceKm > 0) {
+            records.add(DistanceRecord(
+                startTime = start, startZoneOffset = startOffset, endTime = end, endZoneOffset = endOffset,
+                distance = Length.meters(distanceKm * 1000.0), metadata = metadata("distance")
+            ))
+        }
+        val response = client.insertRecords(records)
+        return Result.success(response.recordIdsList.firstOrNull() ?: "synced")
+    }
+
     suspend fun writeWeight(weightKg: Double, timestampMillis: Long = System.currentTimeMillis()): Result<Boolean> = withContext(Dispatchers.IO) {
-        val client = healthConnectClient ?: return@withContext Result.failure(Exception("Health Connect não disponível"))
+        val client = healthConnectClient ?: return@withContext Result.failure(IllegalStateException("Health Connect não disponível"))
+        if (WRITE_WEIGHT !in getGrantedPermissions()) return@withContext Result.failure(SecurityException("Autorize o envio de peso."))
         try {
             val instant = Instant.ofEpochMilli(timestampMillis)
-            val zoneOffset = ZoneId.systemDefault().rules.getOffset(instant)
-            val weightRecord = WeightRecord(
+            client.insertRecords(listOf(WeightRecord(
                 time = instant,
-                zoneOffset = zoneOffset,
-                weight = Mass.kilograms(weightKg)
-            )
-            client.insertRecords(listOf(weightRecord))
+                zoneOffset = ZoneId.systemDefault().rules.getOffset(instant),
+                weight = Mass.kilograms(weightKg),
+                metadata = healthExportMetadata("body", 0L, timestampMillis, "weight")
+            )))
             Result.success(true)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error writing weight", e)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w(TAG, "Unable to export weight", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * Reads today's aggregated metrics from Health Connect (Steps, Calories, Heart Rate, Weight)
-     */
+    /** Read each metric independently so a declined permission does not mask other data. */
     suspend fun readTodayHealthMetrics(): HealthConnectDailyMetrics = withContext(Dispatchers.IO) {
         val client = healthConnectClient ?: return@withContext HealthConnectDailyMetrics()
-        try {
-            val zoneId = ZoneId.systemDefault()
-            val startOfDay = LocalDate.now().atStartOfDay(zoneId).toInstant()
-            val now = Instant.now()
+        val grants = getGrantedPermissions()
+        val statuses = mutableMapOf<String, HealthMetricStatus>()
+        val zone = ZoneId.systemDefault()
+        val now = Instant.now()
+        val startOfDay = now.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
+        val todayRange = TimeRangeFilter.between(startOfDay, now.coerceAtLeast(startOfDay.plusMillis(1)))
 
-            val timeRange = TimeRangeFilter.between(startOfDay, now)
-
-            // Aggregate steps
-            val stepsResponse = try {
-                client.aggregate(
-                    AggregateRequest(
-                        metrics = setOf(StepsRecord.COUNT_TOTAL),
-                        timeRangeFilter = timeRange
-                    )
-                )
-            } catch (e: Exception) { null }
-            val steps = stepsResponse?.get(StepsRecord.COUNT_TOTAL) ?: 0L
-
-            // Aggregate Total Calories
-            val caloriesResponse = try {
-                client.aggregate(
-                    AggregateRequest(
-                        metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
-                        timeRangeFilter = timeRange
-                    )
-                )
-            } catch (e: Exception) { null }
-
-            val totalCalories = caloriesResponse?.get(TotalCaloriesBurnedRecord.ENERGY_TOTAL)?.inKilocalories ?: 0.0
-            val activeCalories = caloriesResponse?.get(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)?.inKilocalories ?: 0.0
-
-            // Read latest weight in the last 30 days
-            val weightResponse = try {
-                client.readRecords(
-                    ReadRecordsRequest(
-                        recordType = WeightRecord::class,
-                        timeRangeFilter = TimeRangeFilter.between(now.minus(30, ChronoUnit.DAYS), now),
-                        ascendingOrder = false,
-                        pageSize = 1
-                    )
-                )
-            } catch (e: Exception) { null }
-            val latestWeight = weightResponse?.records?.firstOrNull()?.weight?.inKilograms
-
-            // Read latest heart rate samples today
-            val hrResponse = try {
-                client.readRecords(
-                    ReadRecordsRequest(
-                        recordType = HeartRateRecord::class,
-                        timeRangeFilter = timeRange,
-                        ascendingOrder = false,
-                        pageSize = 5
-                    )
-                )
-            } catch (e: Exception) { null }
-
-            val avgHr = hrResponse?.records?.flatMap { it.samples }?.map { it.beatsPerMinute }?.average()?.toInt()
-
-            HealthConnectDailyMetrics(
-                steps = steps,
-                totalCaloriesBurned = totalCalories,
-                activeCaloriesBurned = activeCalories,
-                averageHeartRateBpm = if (avgHr != null && avgHr > 0) avgHr else null,
-                latestWeightKg = latestWeight,
-                isConnected = true,
-                lastSyncTimeMillis = System.currentTimeMillis()
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error reading today's health metrics", e)
-            HealthConnectDailyMetrics(isConnected = false)
+        suspend fun <T> read(permission: String, action: suspend () -> T?): T? {
+            if (permission !in grants) {
+                statuses[permission] = HealthMetricStatus.NO_PERMISSION
+                return null
+            }
+            return try {
+                action().also {
+                    statuses[permission] = if (it == null) HealthMetricStatus.NO_DATA else HealthMetricStatus.AVAILABLE
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: SecurityException) {
+                statuses[permission] = HealthMetricStatus.NO_PERMISSION
+                null
+            } catch (e: Exception) {
+                statuses[permission] = HealthMetricStatus.UNAVAILABLE
+                Log.w(TAG, "Unable to read authorized health metric", e)
+                null
+            }
         }
+        val steps = read(READ_STEPS) {
+            client.aggregate(AggregateRequest(
+                metrics = setOf(StepsRecord.COUNT_TOTAL), timeRangeFilter = todayRange
+            ))[StepsRecord.COUNT_TOTAL]
+        }
+        val total = read(READ_TOTAL_ENERGY) {
+            client.aggregate(AggregateRequest(
+                metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL), timeRangeFilter = todayRange
+            ))[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
+        }
+        val active = read(READ_ACTIVE_ENERGY) {
+            client.aggregate(AggregateRequest(
+                metrics = setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), timeRangeFilter = todayRange
+            ))[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+        }
+        val weight = read(READ_WEIGHT) {
+            client.readRecords(ReadRecordsRequest(
+                recordType = WeightRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(now.minus(30, ChronoUnit.DAYS), now),
+                ascendingOrder = false, pageSize = 1
+            )).records.firstOrNull()?.weight?.inKilograms
+        }
+        val heart = read(READ_HEART_RATE) {
+            client.readRecords(ReadRecordsRequest(
+                recordType = HeartRateRecord::class, timeRangeFilter = todayRange,
+                ascendingOrder = false, pageSize = 5
+            )).records.flatMap { it.samples }
+                .filter { it.time >= startOfDay && it.time <= now && it.beatsPerMinute > 0 }
+                .takeIf { it.isNotEmpty() }?.map { it.beatsPerMinute }?.average()?.toInt()
+        }
+        val externalWorkouts = read(READ_EXERCISE) {
+            client.readRecords(ReadRecordsRequest(
+                recordType = ExerciseSessionRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(now.minus(7, ChronoUnit.DAYS), now),
+                ascendingOrder = false, pageSize = 50
+            )).records
+                .filter { it.metadata.dataOrigin.packageName != context.packageName }
+                .take(8)
+                .map {
+                    HealthConnectExternalWorkout(
+                        sourcePackage = it.metadata.dataOrigin.packageName,
+                        title = it.title,
+                        startedAt = it.startTime,
+                        durationMinutes = java.time.Duration.between(it.startTime, it.endTime).toMinutes().coerceAtLeast(0)
+                    )
+                }.takeIf { it.isNotEmpty() }
+        }
+        HealthConnectDailyMetrics(
+            steps = steps ?: 0, totalCaloriesBurned = total ?: 0.0, activeCaloriesBurned = active ?: 0.0,
+            averageHeartRateBpm = heart, latestWeightKg = weight,
+            isConnected = grants.any { it in SUPPORTED_PERMISSIONS },
+            lastSyncTimeMillis = if (statuses.values.any {
+                it == HealthMetricStatus.AVAILABLE || it == HealthMetricStatus.NO_DATA
+            }) System.currentTimeMillis() else 0L,
+            statuses = statuses, externalWorkouts = externalWorkouts.orEmpty()
+        )
     }
 
-    /**
-     * Reads heart rate samples during a specific workout interval (from smartwatch sensors)
-     */
+    /** Historical samples already synced to Health Connect, never a live watch feed. */
     suspend fun readHeartRateForInterval(startMillis: Long, endMillis: Long): List<HeartRateSample> = withContext(Dispatchers.IO) {
         val client = healthConnectClient ?: return@withContext emptyList()
+        if (endMillis <= startMillis || READ_HEART_RATE !in getGrantedPermissions()) return@withContext emptyList()
         try {
-            val startInstant = Instant.ofEpochMilli(startMillis)
-            val endInstant = Instant.ofEpochMilli(endMillis)
-
-            val response = client.readRecords(
-                ReadRecordsRequest(
-                    recordType = HeartRateRecord::class,
-                    timeRangeFilter = TimeRangeFilter.between(startInstant, endInstant),
-                    ascendingOrder = true
-                )
-            )
-
+            val response = client.readRecords(ReadRecordsRequest(
+                recordType = HeartRateRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(Instant.ofEpochMilli(startMillis), Instant.ofEpochMilli(endMillis)),
+                ascendingOrder = true
+            ))
             response.records.flatMap { record ->
                 record.samples.map { sample ->
-                    HeartRateSample(
-                        timeMillis = sample.time.toEpochMilli(),
-                        bpm = sample.beatsPerMinute
-                    )
-                }
+                    HeartRateSample(timeMillis = sample.time.toEpochMilli(), bpm = sample.beatsPerMinute)
+                }.filter { it.timeMillis in startMillis until endMillis }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error reading heart rate for interval", e)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w(TAG, "Unable to read heart rate interval", e)
             emptyList()
         }
     }
 
-    /**
-     * Batch synchronization of all completed workouts and cardio sessions
-     */
     suspend fun syncAllHistory(
         workouts: List<WorkoutSession>,
         cardios: List<CardioSession>
     ): HealthSyncResult = withContext(Dispatchers.IO) {
+        if (healthConnectClient == null) return@withContext HealthSyncResult(false, message = "Health Connect não está disponível.")
+        val grants = getGrantedPermissions()
+        if (WRITE_EXERCISE !in grants) return@withContext HealthSyncResult(false, message = "Autorize o envio de treinos no Health Connect.")
+        val completed = workouts.filter { it.status == SessionStatus.COMPLETED }
+        if (completed.isEmpty() && cardios.isEmpty()) {
+            return@withContext HealthSyncResult(false, message = "Nenhum treino concluído para enviar.")
+        }
+
         var syncedWorkouts = 0
         var syncedCardios = 0
-
-        for (workout in workouts.filter { it.status == com.example.data.model.SessionStatus.COMPLETED }) {
-            val res = writeStrengthWorkoutSession(workout)
-            if (res.isSuccess) syncedWorkouts++
+        for (workout in completed) if (writeStrengthWorkoutSession(workout).isSuccess) syncedWorkouts++
+        for (cardio in cardios) if (writeCardioSession(cardio).isSuccess) syncedCardios++
+        val failures = completed.size + cardios.size - syncedWorkouts - syncedCardios
+        val omitted = buildList {
+            if (WRITE_ACTIVE_ENERGY !in grants && (completed.any { it.estimatedCalories > 0 } || cardios.any { it.caloriesBurned > 0 })) add("calorias ativas")
+            if (WRITE_DISTANCE !in grants && cardios.any { (it.distanceKm ?: 0.0) > 0 }) add("distância")
         }
-
-        for (cardio in cardios) {
-            val res = writeCardioSession(cardio)
-            if (res.isSuccess) syncedCardios++
+        val details = buildString {
+            append("$syncedWorkouts treinos de força e $syncedCardios cardios enviados ao Health Connect.")
+            if (failures > 0) append(" Falha em $failures registros; você pode tentar novamente.")
+            if (omitted.isNotEmpty()) append(" Sem autorização para " + omitted.joinToString(" e ") + ".")
         }
-
         HealthSyncResult(
-            success = true,
-            syncedWorkoutsCount = syncedWorkouts,
-            syncedCardiosCount = syncedCardios,
-            message = "Sincronização concluída: $syncedWorkouts treinos de força e $syncedCardios cardios sincronizados com o Health Connect!"
+            success = failures == 0, syncedWorkoutsCount = syncedWorkouts,
+            syncedCardiosCount = syncedCardios, message = details
         )
     }
 }
+
+internal fun healthExportMetadata(kind: String, id: Long, startMillis: Long, metric: String): Metadata =
+    Metadata(clientRecordId = "fitpr09-v1:$kind:$id:$startMillis:$metric", clientRecordVersion = 0L)
+
+internal fun healthConnectActiveEnergy(kcal: Double): Energy = Energy.kilocalories(kcal)
