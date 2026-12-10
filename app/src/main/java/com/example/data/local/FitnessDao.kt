@@ -20,6 +20,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface FitnessDao {
+    @Query("SELECT * FROM training_cycles ORDER BY id")
+    fun getBackupTrainingCycles(): Flow<List<TrainingCycle>>
+    @Query("SELECT * FROM cycle_reassessments ORDER BY id")
+    fun getBackupCycleReassessments(): Flow<List<CycleReassessment>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBackupMedal(medal: com.example.data.model.UserMedal)
+
     @Query("SELECT * FROM training_cycles WHERE isActive = 1 ORDER BY id DESC LIMIT 1")
     fun getActiveTrainingCycle(): Flow<TrainingCycle?>
     @Insert(onConflict = OnConflictStrategy.REPLACE)

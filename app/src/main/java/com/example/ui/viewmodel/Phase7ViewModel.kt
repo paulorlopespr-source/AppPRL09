@@ -28,8 +28,15 @@ class Phase7ViewModel(application: Application) : AndroidViewModel(application) 
         repository.allCardioSessions,
         repository.allMedals,
         repository.userProfile,
-        agendaAppointments
-    ) { workouts, cardio, medals, profile, appointments ->
-        Phase7JourneyEngine.build(workouts, cardio, medals, weeklyGoalDays = profile?.weeklyGoalDays, agendaAppointments = appointments)
+        combine(agendaAppointments, repository.journeyUnlocks) { appointments, unlocks ->
+            appointments to unlocks.map { it.cardLevel }.toSet()
+        }
+    ) { workouts, cardio, medals, profile, (appointments, unlockedCardLevels) ->
+        Phase7JourneyEngine.build(
+            workouts, cardio, medals,
+            weeklyGoalDays = profile?.weeklyGoalDays,
+            agendaAppointments = appointments,
+            unlockedCardLevels = unlockedCardLevels
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 }

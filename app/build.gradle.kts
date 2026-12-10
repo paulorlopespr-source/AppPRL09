@@ -76,6 +76,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  // Keep legacy .env keys from being embedded in distributed APKs/AABs.
+  ignoreList.add("GEMINI_API_KEY")
 }
 
 // Firebase configuration is optional for the standalone beta build.

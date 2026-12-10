@@ -105,9 +105,8 @@ object PintinhoJourneyCatalog {
             title = when (level % 20) { 0 -> "Desafio de Evolução" else -> "${rank} em evolução" },
             description = when ((level - 1) % 5) {
                 1 -> "Registre séries e cargas no treino."
-                2 -> "Complete treinos planejados nesta semana."
-                3 -> "Supere sua carga ou duração anterior."
-                4 -> "Mantenha a sequência de treinos."
+                2, 4 -> "Complete ${weeklyTarget(rank)} atividades de força ou cardio numa mesma semana."
+                3 -> "Registre ${progressionTarget(rank)} melhora(s) de carga ou duração em treinos de mesmo nome."
                 else -> "Conclua treinos para avançar na jornada."
             },
             objectiveType = when ((level - 1) % 5) {
@@ -116,7 +115,11 @@ object PintinhoJourneyCatalog {
                 3 -> PintinhoObjectiveType.PROGRESSION
                 else -> PintinhoObjectiveType.WORKOUTS_COMPLETED
             },
-            target = targetFor(level),
+            target = when ((level - 1) % 5) {
+                2, 4 -> weeklyTarget(rank)
+                3 -> progressionTarget(rank)
+                else -> targetFor(level)
+            },
             xpReward = 100 + ((level - 1) % 20) * 15,
             assetKey = if (rank == "Frango") {
                 frangoAssetKeys[(level - 21).coerceIn(0, frangoAssetKeys.lastIndex)]
@@ -139,6 +142,20 @@ object PintinhoJourneyCatalog {
     fun rankFor(level: Int): String = when (level) {
         in 1..20 -> "Pintinho"; in 21..40 -> "Frango"; in 41..60 -> "Lobo"
         in 61..80 -> "Gorila"; in 81..100 -> "Leão"; else -> "Dragão"
+    }
+
+    private fun weeklyTarget(rank: String): Int = when (rank) {
+        "Frango", "Lobo" -> 3
+        "Gorila", "Leão" -> 4
+        else -> 5
+    }
+
+    private fun progressionTarget(rank: String): Int = when (rank) {
+        "Frango" -> 1
+        "Lobo" -> 2
+        "Gorila" -> 3
+        "Leão" -> 4
+        else -> 5
     }
 
     fun targetFor(level: Int): Int = when (rankFor(level)) {

@@ -34,8 +34,7 @@ import com.example.data.model.TrainingCycle
 import com.example.data.model.InitialAssessment
 import com.example.data.model.FitnessLevel
 import com.example.data.model.PlannedWorkout
-import com.example.data.model.CycleReassessment
-import com.example.domain.training.TrainingPlanGenerator
+import com.example.domain.training.LegacyCycleSchedule
 import com.example.domain.training.HomeIntermediate8WeekProgram
 import com.example.data.model.AICoachMessage
 import com.example.data.model.AICoachSender
@@ -374,6 +373,7 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allWorkoutSessions: StateFlow<List<WorkoutSession>> = repository.allWorkoutSessions
+        .map { sessions -> sessions.filterNot { LegacyCycleSchedule.isPendingAutomatic(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allCardioSessions: StateFlow<List<CardioSession>> = repository.allCardioSessions
@@ -407,62 +407,12 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
         .map { assessments -> assessments.maxByOrNull { it.createdAtMillis } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    fun createInitialAssessment(assessment: InitialAssessment) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (repository.activeTrainingCycle.firstOrNull() != null) return@launch
-            val cycle = TrainingCycle(startedAtEpochDay = DateUtils.todayEpochDay(), fitnessLevel = assessment.fitnessLevel, goal = assessment.goal, availableDays = assessment.availableDays)
-            val cycleId = repository.saveTrainingCycle(cycle)
-            repository.saveInitialAssessment(assessment.copy(cycleId = cycleId))
-            val templateIds = workoutTemplates.value.map { it.id }
-            val plans = TrainingPlanGenerator.generate(cycle.copy(id = cycleId), templateIds)
-            plans.forEach { plan ->
-                val plannedId = repository.savePlannedWorkout(plan)
-                val day = cycle.startedAtEpochDay + ((plan.weekNumber - 1) * 7L) + (plan.dayOfWeek - 1)
-                scheduleWorkout(title = plan.title, epochDay = day, location = "Plano de 12 semanas", templateId = plan.templateId, agendaAppointmentId = "planned_$plannedId")
-            }
-        }
-    }
-
-    fun saveCycleReassessment(reassessment: CycleReassessment) {
-        viewModelScope.launch(Dispatchers.IO) { repository.saveCycleReassessment(reassessment) }
-    }
-
-    fun archiveActiveCycle() {
-        viewModelScope.launch(Dispatchers.IO) {
-            activeTrainingCycle.value?.let { repository.updateTrainingCycle(it.copy(isActive = false, completedAtEpochDay = DateUtils.todayEpochDay())) }
-        }
-    }
-
-    fun startSecondCycle(reassessment: CycleReassessment) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (repository.activeTrainingCycle.firstOrNull() != null) return@launch
-            val cycle = TrainingCycle(
-                startedAtEpochDay = DateUtils.todayEpochDay(),
-                durationWeeks = 12,
-                currentWeek = 1,
-                fitnessLevel = reassessment.fitnessLevel,
-                goal = reassessment.goal,
-                availableDays = 3,
-                isActive = true
-            )
-            val cycleId = repository.saveTrainingCycle(cycle)
-            val templateIds = workoutTemplates.value.map { it.id }
-            val plans = TrainingPlanGenerator.generate(cycle.copy(id = cycleId), templateIds)
-            plans.forEach { plan ->
-                val progressed = plan.copy(title = "Progressão • ${plan.title}")
-                val plannedId = repository.savePlannedWorkout(progressed)
-                val day = cycle.startedAtEpochDay + ((progressed.weekNumber - 1) * 7L) + (progressed.dayOfWeek - 1)
-                scheduleWorkout(title = progressed.title, epochDay = day, location = "Plano avançado de 12 semanas", templateId = progressed.templateId, agendaAppointmentId = "planned_$plannedId")
-            }
-        }
-    }
-
     // --- Daily Workout Suggestion (Intelligent muscle recovery rotation) ---
     private val _manualSuggestedTemplate = MutableStateFlow<WorkoutTemplate?>(null)
 
     val dailyWorkoutSuggestion: StateFlow<DailyWorkoutSuggestion> = combine(
         repository.allWorkoutTemplates,
-        repository.allWorkoutSessions,
+        allWorkoutSessions,
         repository.userProfile,
         _manualSuggestedTemplate
     ) { templates, sessions, profile, manualOverride ->
@@ -1860,7 +1810,8 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
                 session = savedSession,
                 sessionsBefore = previousSessions,
                 cardio = repository.allCardioSessions.firstOrNull() ?: emptyList(),
-                medals = repository.allMedals.firstOrNull() ?: emptyList()
+                medals = repository.allMedals.firstOrNull() ?: emptyList(),
+                unlockedCardLevels = repository.journeyUnlocks.firstOrNull().orEmpty().map { it.cardLevel }.toSet()
             )
             _lastWorkoutJourneyImpact.value = journeyImpact
             journeyImpact.completedLevels.forEach { cardLevel ->
@@ -3157,7 +3108,7 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
                 val result = healthConnectManager.syncAllHistory(workouts, cardios)
                 _healthSyncResultMessage.value = result.message
                 refreshHealthDailyMetrics()
-                unlockMedalIfNotUnlocked("health_sync")
+                if (result.success) unlockMedalIfNotUnlocked("health_sync")
             } catch (e: Exception) {
                 _healthSyncResultMessage.value = "Erro ao sincronizar com Health Connect: ${e.localizedMessage}"
             } finally {

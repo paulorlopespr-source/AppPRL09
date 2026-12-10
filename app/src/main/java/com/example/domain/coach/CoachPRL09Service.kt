@@ -4,11 +4,9 @@ import com.example.data.model.AICoachMessage
 import com.example.data.model.AIWorkoutPlanResult
 import com.example.data.model.UserProfile
 import com.example.data.repository.FitnessRepository
+import kotlinx.coroutines.flow.first
 
-/**
- * Fachada única para IA de treino. O modelo recebe números já calculados pelo app.
- * Nutrição permanece no serviço existente até migração separada para não quebrar funcionalidade.
- */
+/** Offline coach: reads the local catalog and uses recorded metrics, not a remote model. */
 class CoachPRL09Service(private val repository: FitnessRepository) {
 
     suspend fun ask(question: String, profile: UserProfile, context: CoachPRL09Context): AICoachMessage {
@@ -33,18 +31,12 @@ class CoachPRL09Service(private val repository: FitnessRepository) {
         availableEquipment: List<String>,
         focus: String?
     ): AIWorkoutPlanResult {
-        require(availableMinutes in 10..240)
-        val request = """
-            Gere uma sessão de treino executável para HOJE.
-            Tempo máximo: $availableMinutes minutos.
-            Equipamentos disponíveis: ${availableEquipment.ifEmpty { listOf("peso corporal") }.joinToString()}.
-            Foco solicitado: ${focus ?: "compatível com objetivo, histórico e recuperação"}.
-
-            ${context.asGroundedText()}
-
-            Não invente desempenho anterior. Use o readiness somente como restrição de volume/intensidade.
-            Se o contexto indicar deload/recuperação, reduza volume e intensidade de forma conservadora.
-        """.trimIndent()
-        return repository.generateAIWorkoutRoutine(request, profile)
+        return LocalWorkoutSuggestion.build(
+            catalog = repository.allExercises.first(),
+            availableMinutes = availableMinutes,
+            equipmentNames = availableEquipment,
+            focus = focus,
+            lowerVolume = context.readinessScore?.let { it < 55 } ?: false
+        )
     }
 }

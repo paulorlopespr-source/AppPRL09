@@ -138,6 +138,7 @@ fun OutdoorLiveMapView(
 
     // Auto-follow user's location when new coordinates arrive
     LaunchedEffect(currentLocation, isAutoFollowEnabled) {
+        if (!UseNetworkWorkoutMaps) return@LaunchedEffect
         if (isAutoFollowEnabled && currentLocation != null) {
             val target = LatLng(currentLocation.latitude, currentLocation.longitude)
             cameraPositionState.animate(
@@ -178,6 +179,7 @@ fun OutdoorLiveMapView(
             .testTag("outdoor_live_map_container")
     ) {
         // Google Map Composable
+        if (UseNetworkWorkoutMaps) {
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = cameraPositionState,
@@ -332,6 +334,9 @@ fun OutdoorLiveMapView(
                 }
             }
         }
+        } else {
+            LocalRoutePreview(routePoints, currentLocation, routeColor, Modifier.fillMaxSize())
+        }
 
         // ==========================================
         // FLOATING TOP HUD (Status & Sport Indicator)
@@ -380,8 +385,8 @@ fun OutdoorLiveMapView(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Map Type Selector (Normal / Satélite / Relevo Terreno)
-                Surface(
+                // Network layer controls are hidden in the local edition.
+                if (UseNetworkWorkoutMaps) Surface(
                     shape = CircleShape,
                     color = PurpleDarkest.copy(alpha = 0.85f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
@@ -455,6 +460,7 @@ fun OutdoorLiveMapView(
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .clickable {
+                            if (!UseNetworkWorkoutMaps) return@clickable
                             isAutoFollowEnabled = true
                             currentLocation?.let { loc ->
                                 coroutineScope.launch {
