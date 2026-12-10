@@ -1810,7 +1810,8 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
                 session = savedSession,
                 sessionsBefore = previousSessions,
                 cardio = repository.allCardioSessions.firstOrNull() ?: emptyList(),
-                medals = repository.allMedals.firstOrNull() ?: emptyList()
+                medals = repository.allMedals.firstOrNull() ?: emptyList(),
+                unlockedCardLevels = repository.journeyUnlocks.firstOrNull().orEmpty().map { it.cardLevel }.toSet()
             )
             _lastWorkoutJourneyImpact.value = journeyImpact
             journeyImpact.completedLevels.forEach { cardLevel ->
