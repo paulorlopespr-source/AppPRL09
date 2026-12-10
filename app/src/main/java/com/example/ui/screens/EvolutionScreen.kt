@@ -798,7 +798,8 @@ fun EvolutionScreen(
     // Data Export & Backup Dialog (CSV & JSON)
     if (showExportDialog) {
         DataExportDialog(
-            userProfile = userProfile,
+            backupManager = viewModel.backupManager,
+            onRestored = { viewModel.initCustomAppointmentsIfNeeded() },
             workoutSessions = allWorkoutSessions,
             cardioSessions = allCardioSessions,
             measurements = measurements,
