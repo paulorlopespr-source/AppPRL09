@@ -10,12 +10,13 @@ class HomeHyroxPlanningTest {
     private val monday = LocalDate.of(2026, 12, 7)
 
     @Test fun tracksDistinctCompletedDaysAndRespectsSpacing() {
-        assertEquals(monday, HomeHyroxPlanning.week(monday, emptySet()).nextSuggestedDay)
-        val thursday = monday.plusDays(3)
-        assertEquals(thursday, HomeHyroxPlanning.week(monday.plusDays(1), setOf(monday)).nextSuggestedDay)
+        val tuesday = monday.plusDays(1)
         val friday = monday.plusDays(4)
-        assertEquals(friday, HomeHyroxPlanning.week(thursday, setOf(monday.plusDays(2))).nextSuggestedDay)
-        assertNull(HomeHyroxPlanning.week(friday, setOf(monday, thursday)).nextSuggestedDay)
+        val saturday = monday.plusDays(5)
+        assertEquals(tuesday, HomeHyroxPlanning.week(monday, emptySet()).nextSuggestedDay)
+        assertEquals(friday, HomeHyroxPlanning.week(monday.plusDays(2), setOf(tuesday)).nextSuggestedDay)
+        assertEquals(saturday, HomeHyroxPlanning.week(friday, setOf(monday.plusDays(3))).nextSuggestedDay)
+        assertNull(HomeHyroxPlanning.week(friday, setOf(tuesday, friday)).nextSuggestedDay)
     }
 
     @Test fun suggestsRecoveryNotAnIntenseWorkoutWhenCheckInIsLow() {

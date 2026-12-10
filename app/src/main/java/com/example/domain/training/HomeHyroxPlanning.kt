@@ -24,9 +24,10 @@ object HomeHyroxPlanning {
         if (completedDays >= 2) return HyroxWeek(completedDays, null)
         val last = completedDates.filter { it <= today }.maxOrNull()
         val earliest = maxOf(today, last?.plusDays(2) ?: today)
-        val thursday = monday.plusDays(3)
+        val tuesday = monday.plusDays(1)
+        val friday = monday.plusDays(4)
         val sunday = monday.plusDays(6)
-        val target = if (completedDays == 0) listOf(monday, thursday) else listOf(thursday)
+        val target = if (completedDays == 0) listOf(tuesday, friday) else listOf(friday)
         val suggested = target.firstOrNull { it >= earliest }
             ?: earliest.takeIf { it <= sunday }
         return HyroxWeek(completedDays, suggested)

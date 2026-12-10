@@ -49,7 +49,7 @@ fun HomeHyroxCard(
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Estilo HYROX em casa", fontWeight = FontWeight.Bold)
-            Text("20 × 10 m · segunda e quinta sugeridas")
+            Text("20 × 10 m · terça e sexta sugeridas")
             Text("${week.completedDays.coerceAtMost(2)}/2 dias nesta semana")
             val next = week.nextSuggestedDay?.format(DateTimeFormatter.ofPattern("EEEE, dd/MM", Locale.forLanguageTag("pt-BR")))
             Text(when {
