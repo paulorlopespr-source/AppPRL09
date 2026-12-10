@@ -78,6 +78,14 @@ enum class CardioType(
         metModerate = 5.0,
         metIntense = 7.0
     ),
+    CARDIO_EM_CASA(
+        title = "Cardio em casa",
+        description = "Marcha no lugar, deslocamentos curtos ou circuito funcional, sem GPS.",
+        iconKey = "DirectionsWalk",
+        metLight = 2.8,
+        metModerate = 4.0,
+        metIntense = 6.0
+    ),
     HIIT(
         title = "HIIT",
         description = "Treino intervalado de alta intensidade. Calorias são estimativas e a frequência cardíaca só aparece com fonte compatível.",

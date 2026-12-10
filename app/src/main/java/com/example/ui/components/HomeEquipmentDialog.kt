@@ -42,7 +42,8 @@ import com.example.ui.theme.TextSecondary
 fun HomeEquipmentDialog(
     initialProfile: HomeEquipmentProfile,
     onDismiss: () -> Unit,
-    onSave: (HomeEquipmentProfile) -> Unit
+    onSave: (HomeEquipmentProfile) -> Unit,
+    confirmLabel: String = "Montar treino"
 ) {
     var selected by remember(initialProfile) { mutableStateOf(initialProfile.availableEquipment + Equipment.PESO_CORPO) }
     var barLoad by remember(initialProfile) { mutableStateOf(initialProfile.barLoadKg.toInput()) }
@@ -54,7 +55,7 @@ fun HomeEquipmentDialog(
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
-                    Text("Marque os equipamentos disponíveis e informe a carga que costuma usar. Esse valor é uma referência inicial, nunca um limite do treino.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text("Marque só o que você tem em casa. Se quiser, informe sua carga habitual.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(12.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Equipment.values().toList().chunked(2).forEach { pair ->
@@ -68,7 +69,7 @@ fun HomeEquipmentDialog(
                                                 selected = if (equipment in selected) selected - equipment else selected + equipment
                                             }
                                         },
-                                        label = { Text(equipment.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                        label = { Text(if (equipment == Equipment.BICICLETA) "Bicicleta ergométrica" else equipment.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     )
                                 }
                             }
@@ -107,7 +108,7 @@ fun HomeEquipmentDialog(
                     )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = PurplePrimary)
-            ) { Text("Montar treino", color = TextPrimary, fontWeight = FontWeight.Bold) }
+            ) { Text(confirmLabel, color = TextPrimary, fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = TextMuted) } },
         containerColor = PurpleDarkSurface,

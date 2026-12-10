@@ -911,7 +911,7 @@ fun ActiveCardioTrackerModal(
 fun getCardioIcon(type: CardioType): ImageVector {
     return when (type) {
         CardioType.BICICLETA_INDOOR -> Icons.Default.DirectionsBike
-        CardioType.CAMINHADA_ESTEIRA -> Icons.Default.DirectionsWalk
+        CardioType.CARDIO_EM_CASA, CardioType.CAMINHADA_ESTEIRA -> Icons.Default.DirectionsWalk
         CardioType.CAMINHADA_AR_LIVRE -> Icons.Default.Park
         CardioType.CORRIDA -> Icons.Default.DirectionsRun
         CardioType.TRILHA -> Icons.Default.Landscape

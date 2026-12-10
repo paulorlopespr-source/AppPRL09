@@ -109,6 +109,15 @@ import com.example.ui.components.BentoCard
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.LocationSelector
 import com.example.ui.components.HomeEquipmentDialog
+import com.example.ui.components.HomeHyroxCard
+import com.example.data.model.CardioSession
+import java.time.Instant
+import java.time.ZoneId
+import java.time.LocalDate
+import com.example.domain.readiness.CheckInStore
+import com.example.domain.readiness.ReadinessEngine
+import com.example.domain.readiness.TrainingLoadCalculator
+import com.example.domain.training.HomeHyroxPlanning
 import com.example.data.model.HomeEquipmentProfile
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.QuickWorkoutSheet
@@ -132,6 +141,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.FitnessViewModel
 import com.example.domain.training.HomeIntermediate8WeekProgram
+import com.example.domain.training.HomeCardioOptions
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -160,6 +170,24 @@ fun WorkoutTemplatesScreen(
     var filterOnlyFavorites by remember { mutableStateOf(false) }
     var filterOnlyCustom by remember { mutableStateOf(false) }
     var showCreateCustomDialog by remember { mutableStateOf(false) }
+    var showHyroxCheckIn by remember { mutableStateOf(false) }
+    val checkInStore = remember(context) { CheckInStore(context) }
+    val today = LocalDate.now()
+    var hyroxCheckIn by remember(checkInStore, today) { mutableStateOf(checkInStore.today(today)) }
+    val hyroxReadiness = remember(hyroxCheckIn, allWorkoutSessions, allCardioSessions, today) {
+        hyroxCheckIn?.let { checkIn ->
+            ReadinessEngine.calculate(
+                checkIn,
+                TrainingLoadCalculator.currentWeek(allWorkoutSessions, allCardioSessions, today),
+                TrainingLoadCalculator.previousWeek(allWorkoutSessions, allCardioSessions, today)
+            )
+        }
+    }
+    val hyroxWeek = remember(allCardioSessions, today) {
+        HomeHyroxPlanning.week(today, allCardioSessions.filter {
+            it.notes.startsWith(HomeHyroxPlanning.TRAINING_NOTE_PREFIX)
+        }.map { LocalDate.ofEpochDay(it.dateEpochDay) }.toSet())
+    }
     var showExerciseLibrary by remember { mutableStateOf(false) }
     var showQuickWorkoutSheet by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
@@ -193,6 +221,15 @@ fun WorkoutTemplatesScreen(
 
     LaunchedEffect(showCreateCustomDialog) {
         onCreateFlowChanged(showCreateCustomDialog)
+    }
+
+    if (showHyroxCheckIn) {
+        ReadinessCheckInScreen(onSave = { checkIn ->
+            checkInStore.save(checkIn)
+            hyroxCheckIn = checkIn
+            showHyroxCheckIn = false
+        }, onCancel = { showHyroxCheckIn = false })
+        return
     }
 
     if (showCreateCustomDialog) {
@@ -419,7 +456,7 @@ fun WorkoutTemplatesScreen(
                             when {
                                 nextTemplate == null -> Unit
                                 HomeIntermediate8WeekProgram.isCardioTemplate(nextTemplate) -> {
-                                    selectedLocation = "Parque / Rua"
+                                    selectedLocation = HomeCardioOptions.HOME
                                     programCardioToStart = nextTemplate
                                 }
                                 else -> {
@@ -427,6 +464,30 @@ fun WorkoutTemplatesScreen(
                                     templateToStart = nextTemplate
                                 }
                             }
+                        }
+                    )
+                }
+            }
+
+            if (selectedTabIndex in listOf(0, 2) && selectedCategoryFilter == null && !filterOnlyFavorites && !filterOnlyCustom) {
+                item(key = "home_hyrox_circuits") {
+                    HomeHyroxCard(
+                        profile = homeEquipmentProfile,
+                        onSaveEquipment = viewModel::saveHomeEquipmentProfile,
+                        week = hyroxWeek,
+                        readiness = hyroxReadiness,
+                        recovery = HomeHyroxPlanning.recovery(hyroxReadiness),
+                        onCheckIn = { showHyroxCheckIn = true },
+                        onComplete = { model, startedAt, seconds ->
+                            viewModel.logManualCardio(CardioSession(
+                                type = CardioType.CARDIO_EM_CASA,
+                                dateEpochDay = Instant.ofEpochMilli(startedAt).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay(),
+                                timestampMillis = startedAt,
+                                durationMinutes = ((seconds + 59L) / 60L).toInt(),
+                                durationSeconds = seconds,
+                                location = HomeCardioOptions.HOME,
+                                notes = HomeHyroxPlanning.TRAINING_NOTE_PREFIX + model.label
+                            ))
                         }
                     )
                 }
@@ -548,7 +609,7 @@ fun WorkoutTemplatesScreen(
                         onStartClick = {
                             when {
                                 HomeIntermediate8WeekProgram.isCardioTemplate(template) -> {
-                                    selectedLocation = "Parque / Rua"
+                                    selectedLocation = HomeCardioOptions.HOME
                                     programCardioToStart = template
                                 }
                                 HomeIntermediate8WeekProgram.isRestTemplate(template) -> showProgramRestInfo = true
@@ -626,7 +687,8 @@ fun WorkoutTemplatesScreen(
             HomeProgramCardioDialog(
                 template = cardioTemplate,
                 sessionCode = cardioCode,
-                initialLocation = selectedLocation,
+                equipmentProfile = homeEquipmentProfile,
+                onSaveEquipment = viewModel::saveHomeEquipmentProfile,
                 onDismiss = { programCardioToStart = null },
                 onStart = { type, location, intensity, minutes ->
                     selectedLocation = location
@@ -635,7 +697,7 @@ fun WorkoutTemplatesScreen(
                         location = location,
                         intensity = intensity,
                         targetMinutes = minutes,
-                        enableGps = type in setOf(CardioType.CAMINHADA_AR_LIVRE, CardioType.CORRIDA, CardioType.TRILHA, CardioType.BICICLETA_AR_LIVRE),
+                        enableGps = location == HomeCardioOptions.OUTDOOR,
                         programSessionCode = cardioCode
                     )
                     programCardioToStart = null
@@ -1618,15 +1680,25 @@ private fun HomeProgramProgressCard(
 private fun HomeProgramCardioDialog(
     template: WorkoutTemplate,
     sessionCode: String,
-    initialLocation: String,
+    equipmentProfile: HomeEquipmentProfile,
+    onSaveEquipment: (HomeEquipmentProfile) -> Unit,
     onDismiss: () -> Unit,
     onStart: (CardioType, String, IntensityLevel, Int) -> Unit
 ) {
     val durationOptions = remember(sessionCode) { HomeIntermediate8WeekProgram.cardioDurationOptions(sessionCode) }
-    var selectedType by remember(template.id) { mutableStateOf(CardioType.CAMINHADA_AR_LIVRE) }
+    var preferredType by remember(template.id) { mutableStateOf<CardioType?>(null) }
     val selectedIntensity = HomeIntermediate8WeekProgram.cardioDefaultIntensity(sessionCode)
     var selectedDuration by remember(template.id, durationOptions) { mutableIntStateOf(durationOptions[1]) }
-    var selectedLocation by remember(template.id) { mutableStateOf(initialLocation) }
+    var atHome by remember(template.id) { mutableStateOf(true) }
+    var editingEquipment by remember(template.id) { mutableStateOf(false) }
+    val options = HomeCardioOptions.options(atHome, equipmentProfile.availableEquipment)
+    val selectedType = HomeCardioOptions.resolve(preferredType, options)
+    val selectedLocation = if (atHome) HomeCardioOptions.HOME else HomeCardioOptions.OUTDOOR
+    if (editingEquipment) {
+        HomeEquipmentDialog(initialProfile = equipmentProfile, onDismiss = { editingEquipment = false },
+            onSave = { onSaveEquipment(it); editingEquipment = false }, confirmLabel = "Salvar equipamentos")
+        return
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1636,12 +1708,18 @@ private fun HomeProgramCardioDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(template.description.substringAfter("\n\n").substringBefore("\n\nSequência"), color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(template.description.substringAfter("\n\n").substringBefore(". Escolha") + ".", color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("Local", color = LilacAccent, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = atHome, onClick = { atHome = true }, label = { Text("Em casa") })
+                    FilterChip(selected = !atHome, onClick = { atHome = false }, label = { Text("Ao ar livre") })
+                }
+                if (atHome) TextButton(onClick = { editingEquipment = true }) { Text("Meus equipamentos") }
                 Text("Modalidade", color = LilacAccent, fontWeight = FontWeight.Bold)
-                CardioType.entries.forEach { type ->
+                options.forEach { type ->
                     FilterChip(
                         selected = selectedType == type,
-                        onClick = { selectedType = type },
+                        onClick = { preferredType = type },
                         label = { Text(type.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1658,8 +1736,6 @@ private fun HomeProgramCardioDialog(
                     }
                 }
                 Text("Intensidade prescrita: ${selectedIntensity.label}", color = LilacAccent, fontWeight = FontWeight.Bold)
-                Text("Local", color = LilacAccent, fontWeight = FontWeight.Bold)
-                LocationSelector(selectedLocation = selectedLocation, onLocationSelected = { selectedLocation = it })
             }
         },
         confirmButton = {

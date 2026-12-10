@@ -186,6 +186,7 @@ class HealthConnectManager(private val context: Context) {
                 CardioType.FUTEBOL -> ExerciseSessionRecord.EXERCISE_TYPE_SOCCER
                 CardioType.BICICLETA_AR_LIVRE -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
                 CardioType.ELIPTICO -> ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL
+                CardioType.CARDIO_EM_CASA -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
                 CardioType.HIIT -> ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING
             }
             exportSession(

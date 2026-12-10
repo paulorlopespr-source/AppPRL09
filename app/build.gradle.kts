@@ -53,7 +53,10 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
+    debug {
+      signingConfig = signingConfigs.getByName("debugConfig")
+      applicationIdSuffix = ".hyroxteste"
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
@@ -68,6 +71,11 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+// Keep the Robolectric Android SDK download on the canonical Central endpoint in CI.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
