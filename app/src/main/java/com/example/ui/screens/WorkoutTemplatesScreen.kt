@@ -113,6 +113,11 @@ import com.example.ui.components.HomeHyroxCard
 import com.example.data.model.CardioSession
 import java.time.Instant
 import java.time.ZoneId
+import java.time.LocalDate
+import com.example.domain.readiness.CheckInStore
+import com.example.domain.readiness.ReadinessEngine
+import com.example.domain.readiness.TrainingLoadCalculator
+import com.example.domain.training.HomeHyroxPlanning
 import com.example.data.model.HomeEquipmentProfile
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.QuickWorkoutSheet
@@ -165,6 +170,24 @@ fun WorkoutTemplatesScreen(
     var filterOnlyFavorites by remember { mutableStateOf(false) }
     var filterOnlyCustom by remember { mutableStateOf(false) }
     var showCreateCustomDialog by remember { mutableStateOf(false) }
+    var showHyroxCheckIn by remember { mutableStateOf(false) }
+    val checkInStore = remember(context) { CheckInStore(context) }
+    val today = LocalDate.now()
+    var hyroxCheckIn by remember(checkInStore, today) { mutableStateOf(checkInStore.today(today)) }
+    val hyroxReadiness = remember(hyroxCheckIn, allWorkoutSessions, allCardioSessions, today) {
+        hyroxCheckIn?.let { checkIn ->
+            ReadinessEngine.calculate(
+                checkIn,
+                TrainingLoadCalculator.currentWeek(allWorkoutSessions, allCardioSessions, today),
+                TrainingLoadCalculator.previousWeek(allWorkoutSessions, allCardioSessions, today)
+            )
+        }
+    }
+    val hyroxWeek = remember(allCardioSessions, today) {
+        HomeHyroxPlanning.week(today, allCardioSessions.filter {
+            it.notes.startsWith(HomeHyroxPlanning.TRAINING_NOTE_PREFIX)
+        }.map { LocalDate.ofEpochDay(it.dateEpochDay) }.toSet())
+    }
     var showExerciseLibrary by remember { mutableStateOf(false) }
     var showQuickWorkoutSheet by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
@@ -198,6 +221,15 @@ fun WorkoutTemplatesScreen(
 
     LaunchedEffect(showCreateCustomDialog) {
         onCreateFlowChanged(showCreateCustomDialog)
+    }
+
+    if (showHyroxCheckIn) {
+        ReadinessCheckInScreen(onSave = { checkIn ->
+            checkInStore.save(checkIn)
+            hyroxCheckIn = checkIn
+            showHyroxCheckIn = false
+        }, onCancel = { showHyroxCheckIn = false })
+        return
     }
 
     if (showCreateCustomDialog) {
@@ -442,6 +474,10 @@ fun WorkoutTemplatesScreen(
                     HomeHyroxCard(
                         profile = homeEquipmentProfile,
                         onSaveEquipment = viewModel::saveHomeEquipmentProfile,
+                        week = hyroxWeek,
+                        readiness = hyroxReadiness,
+                        recovery = HomeHyroxPlanning.recovery(hyroxReadiness),
+                        onCheckIn = { showHyroxCheckIn = true },
                         onComplete = { model, startedAt, seconds ->
                             viewModel.logManualCardio(CardioSession(
                                 type = CardioType.CARDIO_EM_CASA,
@@ -450,7 +486,7 @@ fun WorkoutTemplatesScreen(
                                 durationMinutes = ((seconds + 59L) / 60L).toInt(),
                                 durationSeconds = seconds,
                                 location = HomeCardioOptions.HOME,
-                                notes = "Circuito estilo HYROX · ${model.label}"
+                                notes = HomeHyroxPlanning.TRAINING_NOTE_PREFIX + model.label
                             ))
                         }
                     )
