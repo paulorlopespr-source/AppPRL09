@@ -77,6 +77,7 @@ import com.example.data.model.MuscleGroup
 import com.example.data.model.SetTag
 import com.example.data.model.WorkoutCategory
 import com.example.data.model.WorkoutExercisePlan
+import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.GradientAction
 import com.example.ui.theme.LilacAccent

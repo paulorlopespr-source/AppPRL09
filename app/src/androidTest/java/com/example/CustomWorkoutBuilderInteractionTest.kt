@@ -83,7 +83,7 @@ class CustomWorkoutBuilderInteractionTest {
         composeRule.onNodeWithContentDescription("Aumentar Séries").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Aumentar Rep. máx.").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Aumentar Descanso (s)").performScrollTo().performClick()
-        composeRule.onNodeWithTag("move_down_101").performClick()
+        composeRule.onNodeWithTag("move_down_101").performScrollTo().performClick()
         composeRule.onNodeWithTag("btn_save_and_start_custom_workout").performClick()
         composeRule.runOnIdle {
             assertEquals(listOf(102L, 101L), saved.map { it.exerciseId })
