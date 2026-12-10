@@ -43,6 +43,7 @@ enum class HealthMetricStatus { AVAILABLE, NO_DATA, NO_PERMISSION, UNAVAILABLE }
 
 data class HealthConnectExternalWorkout(
     val sourcePackage: String,
+    val activityLabel: String,
     val title: String?,
     val startedAt: Instant,
     val durationMinutes: Long
@@ -330,6 +331,7 @@ class HealthConnectManager(private val context: Context) {
                 .map {
                     HealthConnectExternalWorkout(
                         sourcePackage = it.metadata.dataOrigin.packageName,
+                        activityLabel = healthActivityLabel(it.exerciseType),
                         title = it.title,
                         startedAt = it.startTime,
                         durationMinutes = java.time.Duration.between(it.startTime, it.endTime).toMinutes().coerceAtLeast(0)
@@ -406,3 +408,16 @@ internal fun healthExportMetadata(kind: String, id: Long, startMillis: Long, met
     Metadata(clientRecordId = "fitpr09-v1:$kind:$id:$startMillis:$metric", clientRecordVersion = 0L)
 
 internal fun healthConnectActiveEnergy(kcal: Double): Energy = Energy.kilocalories(kcal)
+
+private fun healthActivityLabel(type: Int): String = when (type) {
+    ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING -> "Musculação"
+    ExerciseSessionRecord.EXERCISE_TYPE_RUNNING -> "Corrida"
+    ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "Trilha"
+    ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> "Bicicleta ergométrica"
+    ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> "Caminhada"
+    ExerciseSessionRecord.EXERCISE_TYPE_SOCCER -> "Futebol"
+    ExerciseSessionRecord.EXERCISE_TYPE_BIKING -> "Ciclismo"
+    ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL -> "Elíptico"
+    ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> "HIIT"
+    else -> "Treino"
+}
