@@ -84,7 +84,7 @@ fun OutdoorRouteMapView(
 
     // Fit camera to full route bounds once loaded
     LaunchedEffect(latLngPoints) {
-        if (latLngPoints.size >= 2) {
+        if (UseNetworkWorkoutMaps && latLngPoints.size >= 2) {
             try {
                 val boundsBuilder = LatLngBounds.builder()
                 latLngPoints.forEach { boundsBuilder.include(it) }
@@ -114,6 +114,7 @@ fun OutdoorRouteMapView(
             .background(PurpleDeepCard)
             .testTag("outdoor_static_route_map")
     ) {
+        if (UseNetworkWorkoutMaps) {
         GoogleMap(
             modifier = Modifier.fillMaxSize(),
             cameraPositionState = cameraPositionState,
@@ -197,9 +198,12 @@ fun OutdoorRouteMapView(
                 }
             }
         }
+        } else {
+            LocalRoutePreview(routePoints, null, routeColor, Modifier.fillMaxSize())
+        }
 
-        // Layer Switcher overlay
-        Surface(
+        // Available only with network maps.
+        if (UseNetworkWorkoutMaps) Surface(
             shape = CircleShape,
             color = PurpleDarkest.copy(alpha = 0.85f),
             border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),

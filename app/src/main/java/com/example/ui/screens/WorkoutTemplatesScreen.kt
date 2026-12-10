@@ -347,7 +347,7 @@ fun WorkoutTemplatesScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Criar Treino", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                        Text("Montar treino personalizado", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
                     }
                 }
             }

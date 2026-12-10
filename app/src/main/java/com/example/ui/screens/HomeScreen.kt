@@ -411,7 +411,7 @@ fun HomeScreen(
             },
             text = {
                 Text(
-                    text = "Versão 1.0 • Sistema completo de musculação, progressão de carga, rastreamento de cardio por GPS e inteligência artificial para atletas.",
+                    text = "Treinos, histórico e sugestões ficam neste aparelho. O GPS é opcional. O Health Connect usa apenas as permissões que você conceder. Backups são gravados no arquivo escolhido por você; guarde-o em lugar seguro.",
                     color = TextSecondary,
                     fontSize = 14.sp
                 )
@@ -489,7 +489,8 @@ fun HomeScreen(
     // Data Export & Backup Dialog
     if (showDataExportDialog) {
         DataExportDialog(
-            userProfile = userProfile,
+            backupManager = viewModel.backupManager,
+            onRestored = { viewModel.initCustomAppointmentsIfNeeded() },
             workoutSessions = workoutSessions,
             cardioSessions = cardioSessions,
             measurements = bodyMeasurements,

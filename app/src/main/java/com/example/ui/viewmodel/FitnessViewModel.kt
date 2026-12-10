@@ -1810,7 +1810,8 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
                 session = savedSession,
                 sessionsBefore = previousSessions,
                 cardio = repository.allCardioSessions.firstOrNull() ?: emptyList(),
-                medals = repository.allMedals.firstOrNull() ?: emptyList()
+                medals = repository.allMedals.firstOrNull() ?: emptyList(),
+                unlockedCardLevels = repository.journeyUnlocks.firstOrNull().orEmpty().map { it.cardLevel }.toSet()
             )
             _lastWorkoutJourneyImpact.value = journeyImpact
             journeyImpact.completedLevels.forEach { cardLevel ->
@@ -3107,7 +3108,7 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
                 val result = healthConnectManager.syncAllHistory(workouts, cardios)
                 _healthSyncResultMessage.value = result.message
                 refreshHealthDailyMetrics()
-                unlockMedalIfNotUnlocked("health_sync")
+                if (result.success) unlockMedalIfNotUnlocked("health_sync")
             } catch (e: Exception) {
                 _healthSyncResultMessage.value = "Erro ao sincronizar com Health Connect: ${e.localizedMessage}"
             } finally {

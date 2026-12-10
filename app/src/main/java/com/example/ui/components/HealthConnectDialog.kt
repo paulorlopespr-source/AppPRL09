@@ -55,11 +55,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +100,8 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.FitnessViewModel
 import com.example.util.HealthConnectAvailability
 import com.example.util.HealthConnectManager
+import com.example.util.HealthMetricStatus
+import kotlinx.coroutines.launch
 
 @Composable
 fun HealthConnectDialog(
@@ -112,22 +116,29 @@ fun HealthConnectDialog(
     val syncResultMessage by viewModel.healthSyncResultMessage.collectAsStateWithLifecycle()
 
     var showGuide by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val workouts by viewModel.allWorkoutSessions.collectAsStateWithLifecycle()
+    val cardios by viewModel.allCardioSessions.collectAsStateWithLifecycle()
+    val exportPermissions = HealthConnectManager.exportPermissions(
+        hasEnergy = workouts.any { it.status == com.example.data.model.SessionStatus.COMPLETED && it.estimatedCalories > 0 } || cardios.any { it.caloriesBurned > 0 },
+        hasDistance = cardios.any { (it.distanceKm ?: 0.0) > 0 }
+    )
 
     // Launcher for Health Connect permissions
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = viewModel.healthConnectManager.createPermissionResultContract()
-    ) { grantedPermissions ->
-        val allGranted = HealthConnectManager.REQUIRED_PERMISSIONS.all { it in grantedPermissions }
-        viewModel.updateHealthPermissionsGranted(allGranted)
-        if (allGranted) {
-            Toast.makeText(context, "Permissões do Health Connect concedidas com sucesso!", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(context, "Algumas permissões não foram concedidas.", Toast.LENGTH_SHORT).show()
+    ) {
+        scope.launch {
+            val current = viewModel.healthConnectManager.getGrantedPermissions()
+            val authorized = current.any { it in HealthConnectManager.SUPPORTED_PERMISSIONS }
+            viewModel.updateHealthPermissionsGranted(authorized)
+            if (!authorized) viewModel.refreshHealthDailyMetrics()
         }
     }
 
     LaunchedEffect(Unit) {
         viewModel.checkHealthConnectStatus()
+        viewModel.refreshHealthDailyMetrics()
     }
 
     Dialog(
@@ -231,7 +242,7 @@ fun HealthConnectDialog(
                             availability = healthAvailability,
                             permissionsGranted = permissionsGranted,
                             onGrantPermissions = {
-                                permissionLauncher.launch(HealthConnectManager.REQUIRED_PERMISSIONS)
+                                permissionLauncher.launch(HealthConnectManager.DASHBOARD_PERMISSIONS)
                             },
                             onOpenHealthConnectSettings = {
                                 try {
@@ -270,21 +281,29 @@ fun HealthConnectDialog(
                             MetricSyncCard(
                                 modifier = Modifier.weight(1f),
                                 title = "Passos",
-                                value = if (dailyMetrics.steps > 0) "%,d".format(dailyMetrics.steps) else "0",
+                                value = if (dailyMetrics.statuses[HealthConnectManager.READ_STEPS] == HealthMetricStatus.AVAILABLE) "%,d".format(dailyMetrics.steps) else "—",
                                 unit = "passos",
                                 icon = Icons.Default.DirectionsWalk,
                                 iconTint = LilacAccent,
-                                badgeText = "Smartwatch"
+                                badgeText = healthMetricLabel(dailyMetrics.statuses[HealthConnectManager.READ_STEPS])
                             )
 
                             MetricSyncCard(
                                 modifier = Modifier.weight(1f),
-                                title = "Calorias Queimadas",
-                                value = if (dailyMetrics.totalCaloriesBurned > 0) "${dailyMetrics.totalCaloriesBurned.toInt()}" else "0",
+                                title = if (dailyMetrics.statuses[HealthConnectManager.READ_TOTAL_ENERGY] == HealthMetricStatus.AVAILABLE) "Calorias totais" else "Calorias ativas",
+                                value = when {
+                                    dailyMetrics.statuses[HealthConnectManager.READ_TOTAL_ENERGY] == HealthMetricStatus.AVAILABLE -> "${dailyMetrics.totalCaloriesBurned.toInt()}"
+                                    dailyMetrics.statuses[HealthConnectManager.READ_ACTIVE_ENERGY] == HealthMetricStatus.AVAILABLE -> "${dailyMetrics.activeCaloriesBurned.toInt()}"
+                                    else -> "—"
+                                },
                                 unit = "kcal gastas",
                                 icon = Icons.Default.LocalFireDepartment,
                                 iconTint = Color(0xFFFF7043),
-                                badgeText = "Total dia"
+                                badgeText = healthMetricLabel(
+                                    if (dailyMetrics.statuses[HealthConnectManager.READ_TOTAL_ENERGY] == HealthMetricStatus.AVAILABLE)
+                                        dailyMetrics.statuses[HealthConnectManager.READ_TOTAL_ENERGY]
+                                    else dailyMetrics.statuses[HealthConnectManager.READ_ACTIVE_ENERGY]
+                                )
                             )
                         }
                     }
@@ -298,22 +317,46 @@ fun HealthConnectDialog(
                                 modifier = Modifier.weight(1f),
                                 title = "Batimentos",
                                 value = dailyMetrics.averageHeartRateBpm?.let { "$it" } ?: "--",
-                                unit = "bpm médio",
+                                unit = "bpm · amostras recentes",
                                 icon = Icons.Default.Favorite,
                                 iconTint = Color(0xFFEF5350),
-                                badgeText = "Sensor de Pulso"
+                                badgeText = healthMetricLabel(dailyMetrics.statuses[HealthConnectManager.READ_HEART_RATE])
                             )
 
                             MetricSyncCard(
                                 modifier = Modifier.weight(1f),
                                 title = "Peso Corporal",
                                 value = dailyMetrics.latestWeightKg?.let { "%.1f".format(it) } ?: "--",
-                                unit = "kg (Balança)",
+                                unit = "kg · registro recente",
                                 icon = Icons.Default.MonitorWeight,
                                 iconTint = EmeraldSuccess,
-                                badgeText = "Bioimpedância"
+                                badgeText = healthMetricLabel(dailyMetrics.statuses[HealthConnectManager.READ_WEIGHT])
                             )
                         }
+                    }
+
+                    item {
+                        Text("Treinos de outros apps · últimos 7 dias", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        if (dailyMetrics.externalWorkouts.isEmpty()) {
+                            Text(healthMetricLabel(dailyMetrics.statuses[HealthConnectManager.READ_EXERCISE]), color = TextSecondary)
+                        } else {
+                            dailyMetrics.externalWorkouts.forEach { entry ->
+                                val source = when (entry.sourcePackage) {
+                                    "com.sec.android.app.shealth" -> "Samsung Health"
+                                    "com.garmin.android.apps.connectmobile" -> "Garmin Connect"
+                                    "com.fitbit.FitbitMobile" -> "Fitbit"
+                                    else -> entry.sourcePackage
+                                }
+                                val whenText = entry.startedAt.atZone(java.time.ZoneId.systemDefault()).format(
+                                    java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
+                                )
+                                Text(
+                                    "${entry.title?.takeIf { it.isNotBlank() } ?: entry.activityLabel} · ${entry.durationMinutes} min · $whenText · $source",
+                                    modifier = Modifier.padding(top = 4.dp), color = TextSecondary
+                                )
+                            }
+                        }
+                        Text("Consulta dos dados já sincronizados. Não cria cópia no histórico do FitPr09.", color = TextMuted, fontSize = 11.sp)
                     }
 
                     // Sync Result Banner if exists
@@ -386,10 +429,13 @@ fun HealthConnectDialog(
                                 // Full Sync Button
                                 Button(
                                     onClick = {
-                                        if (permissionsGranted) {
-                                            viewModel.syncAllWorkoutsWithHealthConnect()
-                                        } else {
-                                            permissionLauncher.launch(HealthConnectManager.REQUIRED_PERMISSIONS)
+                                        scope.launch {
+                                            val granted = viewModel.healthConnectManager.getGrantedPermissions()
+                                            if (HealthConnectManager.WRITE_EXERCISE in granted) {
+                                                viewModel.syncAllWorkoutsWithHealthConnect()
+                                            } else {
+                                                permissionLauncher.launch(exportPermissions - granted)
+                                            }
                                         }
                                     },
                                     modifier = Modifier
@@ -399,7 +445,7 @@ fun HealthConnectDialog(
                                         containerColor = PurpleVibrant
                                     ),
                                     shape = RoundedCornerShape(12.dp),
-                                    enabled = !isSyncing
+                                    enabled = !isSyncing && healthAvailability == HealthConnectAvailability.AVAILABLE
                                 ) {
                                     if (isSyncing) {
                                         CircularProgressIndicator(
@@ -408,7 +454,7 @@ fun HealthConnectDialog(
                                             strokeWidth = 2.dp
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
-                                        Text("Sincronizando histórico...", color = Color.White)
+                                        Text("Enviando histórico...", color = Color.White)
                                     } else {
                                         Icon(
                                             imageVector = Icons.Default.Sync,
@@ -418,7 +464,7 @@ fun HealthConnectDialog(
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = "Sincronizar Todos os Treinos com Relógio",
+                                            text = "Enviar treinos ao Health Connect",
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.White
@@ -427,6 +473,32 @@ fun HealthConnectDialog(
                                     }
                                 }
 
+                                if (healthAvailability == HealthConnectAvailability.AVAILABLE) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val current = viewModel.healthConnectManager.getGrantedPermissions()
+                                            val needed = HealthConnectManager.DASHBOARD_PERMISSIONS - current
+                                            if (needed.isNotEmpty()) permissionLauncher.launch(needed)
+                                            else viewModel.refreshHealthDailyMetrics()
+                                        }
+                                    }) { Text("Escolher quais dados ler") }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val current = viewModel.healthConnectManager.getGrantedPermissions()
+                                            val needed = exportPermissions - current
+                                            if (needed.isNotEmpty()) permissionLauncher.launch(needed)
+                                            else Toast.makeText(context, "Envio de treino autorizado", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text("Permissões de envio do treino") }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val current = viewModel.healthConnectManager.getGrantedPermissions()
+                                            if (HealthConnectManager.WRITE_WEIGHT !in current) {
+                                                permissionLauncher.launch(setOf(HealthConnectManager.WRITE_WEIGHT))
+                                            } else Toast.makeText(context, "Envio de peso autorizado", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }) { Text("Permitir envio de peso") }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -434,6 +506,7 @@ fun HealthConnectDialog(
                                     // Refresh metrics button
                                     Button(
                                         onClick = { viewModel.refreshHealthDailyMetrics() },
+                                        enabled = healthAvailability == HealthConnectAvailability.AVAILABLE,
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(44.dp),
@@ -451,7 +524,7 @@ fun HealthConnectDialog(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Ler Relógio",
+                                            text = "Atualizar dados",
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = TextPrimary,
                                                 fontWeight = FontWeight.Medium
@@ -553,22 +626,22 @@ fun HealthConnectDialog(
                                     ) {
                                         WatchBrandGuideItem(
                                             brand = "⌚ Galaxy Watch (Samsung Health)",
-                                            steps = "1. Abra o app Samsung Health no celular\n2. Vá em Configurações (ícone de engrenagem) > Conexão de Saúde (Health Connect)\n3. Ative 'Permitir tudo' para sincronizar passos, batimentos cardíacos e treinos automaticamente."
+                                            steps = "1. Abra o app Samsung Health no celular\n2. Vá em Configurações (ícone de engrenagem) > Conexão de Saúde (Health Connect)\n3. Escolha as categorias que deseja compartilhar; os dados aparecem depois da sincronização do Samsung Health."
                                         )
 
                                         WatchBrandGuideItem(
                                             brand = "🏃 Garmin Watch (Garmin Connect)",
-                                            steps = "1. Abra o app Garmin Connect\n2. Menu Mais > Configurações > Aplicativos Conectados\n3. Selecione 'Health Connect' e conceda permissões de leitura/escrita."
+                                            steps = "1. Abra o app Garmin Connect\n2. Menu Mais > Configurações > Aplicativos Conectados\n3. Em Android 14 ou superior, habilite o compartilhamento com o Health Connect. Os dados disponíveis dependem do Garmin Connect e da sincronização."
                                         )
 
                                         WatchBrandGuideItem(
                                             brand = "🎯 Pixel Watch / Wear OS / Fitbit",
-                                            steps = "1. Abra o app Fitbit ou Google Fit\n2. Vá em Perfil > Conectar ao Health Connect\n3. Os dados de batimentos cardíacos em tempo real e passos serão lidos diretamente pelo FitPr09."
+                                            steps = "1. Abra o app Fitbit ou Google Fit\n2. Vá em Perfil > Conectar ao Health Connect\n3. Após sincronizar o relógio no aplicativo, o FitPr09 lê somente os dados gravados no Health Connect, sem acompanhamento ao vivo."
                                         )
 
                                         WatchBrandGuideItem(
                                             brand = "📱 Xiaomi / Amazfit / Zepp",
-                                            steps = "1. Abra o app Zepp Life ou Mi Fitness\n2. Vá na aba Perfil > Compartilhamento e Contas > Health Connect\n3. Habilite a sincronização contínua de atividades e calorias."
+                                            steps = "1. Abra o app Zepp Life ou Mi Fitness\n2. Vá na aba Perfil > Compartilhamento e Contas > Health Connect\n3. Se o app oferecer Health Connect, habilite só as categorias que deseja compartilhar."
                                         )
 
                                         Surface(
@@ -577,7 +650,7 @@ fun HealthConnectDialog(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "🔄 Fluxo Bidirecional: Quando você finaliza um treino no FitPr09, os dados de volume, séries e gasto calórico são gravados automaticamente no Health Connect e refletem no seu relógio!",
+                                                text = "O FitPr09 pode enviar treinos e métricas autorizadas ao Health Connect. O que aparece no aplicativo do relógio depende da marca. Não é uma conexão em tempo real.",
                                                 style = MaterialTheme.typography.bodySmall.copy(
                                                     color = LilacSoft,
                                                     lineHeight = 18.sp
@@ -617,7 +690,7 @@ private fun HealthConnectStatusCard(
         availability == HealthConnectAvailability.NOT_INSTALLED -> {
             Tuple5(
                 "Health Connect não instalado",
-                "Instale o aplicativo oficial do Google Health Connect para sincronizar com seu relógio.",
+                "Instale ou atualize o Health Connect para ler dados compatíveis já sincronizados no Android.",
                 "Instalação Necessária",
                 Color(0xFFFFB74D),
                 Icons.Default.Warning
@@ -626,7 +699,7 @@ private fun HealthConnectStatusCard(
         !permissionsGranted -> {
             Tuple5(
                 "Permissões Pendentes",
-                "Conceda permissão para ler passos/frequência cardíaca e salvar seus treinos no relógio.",
+                "Você escolhe quais dados podem ser lidos ou enviados. O aplicativo também funciona sem a conexão.",
                 "Requer Autorização",
                 Color(0xFFFFB74D),
                 Icons.Default.Settings
@@ -634,9 +707,9 @@ private fun HealthConnectStatusCard(
         }
         else -> {
             Tuple5(
-                "Smartwatch & Health Connect Ativos",
-                "Sincronização bidirecional em tempo real com seu relógio inteligente e Google Health.",
-                "Conectado & Sincronizado",
+                "Health Connect autorizado",
+                "Só são usados os dados que você permitiu. O app não recebe batimentos ao vivo do relógio.",
+                "Acesso configurado",
                 EmeraldSuccess,
                 Icons.Default.CheckCircle
             )
@@ -740,6 +813,14 @@ private fun HealthConnectStatusCard(
             }
         }
     }
+}
+
+private fun healthMetricLabel(status: HealthMetricStatus?): String = when (status) {
+    HealthMetricStatus.AVAILABLE -> "Health Connect"
+    HealthMetricStatus.NO_DATA -> "Sem registro"
+    HealthMetricStatus.NO_PERMISSION -> "Sem autorização"
+    HealthMetricStatus.UNAVAILABLE -> "Indisponível"
+    null -> "Não consultado"
 }
 
 @Composable

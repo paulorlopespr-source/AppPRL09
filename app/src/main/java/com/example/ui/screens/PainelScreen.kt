@@ -626,7 +626,8 @@ fun PainelScreen(
     // Exportação de Dados
     if (showDataExportDialog) {
         DataExportDialog(
-            userProfile = userProfile,
+            backupManager = fitnessVm.backupManager,
+            onRestored = { fitnessVm.initCustomAppointmentsIfNeeded() },
             workoutSessions = workoutSessions,
             cardioSessions = cardioSessions,
             measurements = bodyMeasurements,

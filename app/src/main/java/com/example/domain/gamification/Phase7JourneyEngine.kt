@@ -73,10 +73,11 @@ object Phase7JourneyEngine {
         sessionsBefore: List<WorkoutSession>,
         cardio: List<CardioSession> = emptyList(),
         medals: List<UserMedal> = emptyList(),
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = LocalDate.now(),
+        unlockedCardLevels: Set<Int> = emptySet()
     ): WorkoutJourneyImpact {
-        val before = build(sessionsBefore, cardio, medals, today)
-        val after = build(sessionsBefore + session, cardio, medals, today)
+        val before = build(sessionsBefore, cardio, medals, today, unlockedCardLevels = unlockedCardLevels)
+        val after = build(sessionsBefore + session, cardio, medals, today, unlockedCardLevels = unlockedCardLevels)
         val first = before.pintinhoProgress.completedLevels
         val last = after.pintinhoProgress.completedLevels
         return WorkoutJourneyImpact(
@@ -113,7 +114,8 @@ object Phase7JourneyEngine {
         medals: List<UserMedal>,
         today: LocalDate = LocalDate.now(),
         weeklyGoalDays: Int? = null,
-        agendaAppointments: List<AgendaCustomAppointment> = emptyList()
+        agendaAppointments: List<AgendaCustomAppointment> = emptyList(),
+        unlockedCardLevels: Set<Int> = emptySet()
     ): JourneySnapshot {
         val completedWorkouts = validWorkouts(workouts)
         val activityDays = (completedWorkouts.map { it.dateEpochDay } + cardio.map { it.dateEpochDay }).distinct().sorted()
@@ -173,15 +175,25 @@ object Phase7JourneyEngine {
 
         val recordedSets = completedWorkouts.count { it.totalWeightLiftedKg > 0.0 }
         val performanceProgressions = detectPerformanceProgress(completedWorkouts)
+        // Card milestones are permanent: a new week must not relock an earned card.
+        // Weekly quests above still use only the current week.
+        val peakWeeklyActivities = (completedWorkouts.map { it.dateEpochDay } + cardio.map { it.dateEpochDay })
+            .filter { it in 1L..today.toEpochDay() }
+            .groupingBy { LocalDate.ofEpochDay(it).with(DayOfWeek.MONDAY) }
+            .eachCount().values.maxOrNull() ?: 0
         val hasProgression = performanceProgressions > 0 || completedWorkouts.any { it.totalWeightLiftedKg > 0.0 }
         fun objectiveValue(card: PintinhoJourneyCard) = when (card.objectiveType) {
             PintinhoObjectiveType.WORKOUTS_COMPLETED -> strengthSessions
             PintinhoObjectiveType.SETS_RECORDED -> recordedSets
-            PintinhoObjectiveType.WEEKLY_WORKOUTS -> weeklyActivities
-            PintinhoObjectiveType.PROGRESSION -> if (hasProgression) 1 else 0
+            PintinhoObjectiveType.WEEKLY_WORKOUTS -> peakWeeklyActivities
+            PintinhoObjectiveType.PROGRESSION -> if (card.level <= 20 && hasProgression) 1 else performanceProgressions
             PintinhoObjectiveType.EDUCATION -> 0
         }
-        val completedCards = PintinhoJourneyCatalog.allCards.takeWhile { objectiveValue(it) >= it.target }
+        // Every recorded unlock was reached through the sequential card chain.
+        val persistedFloor = unlockedCardLevels.filter { it in 1..PintinhoJourneyCatalog.allCards.size }.maxOrNull() ?: 0
+        val completedCards = PintinhoJourneyCatalog.allCards.takeWhile {
+            it.level <= persistedFloor || objectiveValue(it) >= it.target
+        }
         val currentCard = PintinhoJourneyCatalog.allCards.getOrNull(completedCards.size)
         val rank = PintinhoJourneyCatalog.rankFor(completedCards.size + 1)
         val requiredTrainings = when (rank) { "Pintinho" -> 10; "Frango" -> 18; "Lobo" -> 28; "Gorila" -> 38; "Leão" -> 48; else -> 65 }

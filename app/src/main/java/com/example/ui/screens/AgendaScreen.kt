@@ -726,7 +726,8 @@ fun AgendaScreen(
     // Diálogo: Exportação de Dados
     if (showExportDialog) {
         DataExportDialog(
-            userProfile = userProfile,
+            backupManager = viewModel.backupManager,
+            onRestored = { viewModel.initCustomAppointmentsIfNeeded() },
             workoutSessions = workoutSessions,
             cardioSessions = cardioSessions,
             measurements = bodyMeasurements,

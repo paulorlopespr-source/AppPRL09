@@ -60,4 +60,57 @@ class Phase7JourneyEngineTest {
         assertTrue(impact.xpEarned >= 0)
         assertTrue(impact.objectiveProgress <= impact.objectiveTarget || impact.objectiveTarget == 0)
     }
+
+    @Test
+    fun unlocksFrangoWeeklyThenProgressionAndKeepsCardsNextWeek() {
+        val monday = LocalDate.of(2026, 9, 14)
+        val workouts = (0 until 35).map { offset ->
+            WorkoutSession(
+                title = "Força",
+                dateEpochDay = monday.minusDays(offset.toLong()).toEpochDay(),
+                status = SessionStatus.COMPLETED,
+                durationSeconds = 1800,
+                totalWeightLiftedKg = 100.0
+            )
+        }
+        val first = Phase7JourneyEngine.build(workouts, emptyList(), emptyList(), monday)
+        assertEquals(23, first.pintinhoProgress.completedLevels)
+        assertEquals(24, first.pintinhoProgress.currentCard?.level)
+        assertEquals(1, first.pintinhoProgress.currentCard?.target)
+        assertEquals(0, first.pintinhoProgress.objectiveCurrent)
+
+        val tuesday = monday.plusDays(1)
+        val stronger = workouts.first().copy(dateEpochDay = tuesday.toEpochDay(), totalWeightLiftedKg = 110.0)
+        val impact = Phase7JourneyEngine.evaluateWorkout(stronger, workouts, today = tuesday)
+        assertTrue(24 in impact.completedLevels)
+
+        val nextWeek = Phase7JourneyEngine.build(workouts + stronger, emptyList(), emptyList(), monday.plusWeeks(1))
+        assertTrue(nextWeek.pintinhoProgress.completedLevels >= 24)
+        assertEquals(0, nextWeek.weeklyQuests.first().current)
+    }
+
+    @Test
+    fun preservesPreviouslyRecordedCardsEvenIfWorkoutHistoryIsNoLongerPresent() {
+        val snapshot = Phase7JourneyEngine.build(emptyList(), emptyList(), emptyList(), unlockedCardLevels = setOf(9, 24))
+        assertEquals(24, snapshot.pintinhoProgress.completedLevels)
+        assertEquals(25, snapshot.pintinhoProgress.currentCard?.level)
+    }
+
+    @Test
+    fun fullJourneyIsReachableWithRepeatableWeeklyAndProgressionGoals() {
+        val monday = LocalDate.of(2026, 9, 14)
+        val workouts = (0 until 95).map { day ->
+            WorkoutSession(
+                title = "Força",
+                dateEpochDay = monday.minusDays((95 - day).toLong()).toEpochDay(),
+                status = SessionStatus.COMPLETED,
+                durationSeconds = 1800,
+                totalWeightLiftedKg = (100 + day).toDouble()
+            )
+        }
+        val snapshot = Phase7JourneyEngine.build(workouts, emptyList(), emptyList(), monday)
+        assertEquals(120, snapshot.pintinhoProgress.completedLevels)
+        assertEquals(null, snapshot.pintinhoProgress.currentCard)
+    }
+
 }

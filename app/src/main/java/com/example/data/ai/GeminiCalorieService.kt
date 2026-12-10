@@ -1,6 +1,5 @@
 package com.example.data.ai
 
-import com.example.BuildConfig
 import com.example.data.model.AICoachMessage
 import com.example.data.model.AICoachSender
 import com.example.data.model.AIWorkoutPlanResult
@@ -16,140 +15,21 @@ import com.example.data.model.UserProfile
 import com.example.data.model.VolumeNutritionEvaluationResult
 import com.example.data.model.ExerciseExecutionGuideResult
 import com.example.data.model.WorkoutSession
-import com.squareup.moshi.JsonClass
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
-@JsonClass(generateAdapter = true)
-data class GeminiPart(
-    val text: String? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class GeminiContent(
-    val parts: List<GeminiPart>
-)
-
-@JsonClass(generateAdapter = true)
-data class GeminiRequest(
-    val contents: List<GeminiContent>
-)
-
-@JsonClass(generateAdapter = true)
-data class GeminiCandidate(
-    val content: GeminiContent?
-)
-
-@JsonClass(generateAdapter = true)
-data class GeminiResponse(
-    val candidates: List<GeminiCandidate>?
-)
-
+/** Calculators and rule-based guidance. No remote service or credential. */
 class GeminiCalorieService {
-
-    private val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
-    private val requestAdapter = moshi.adapter(GeminiRequest::class.java)
-    private val responseAdapter = moshi.adapter(GeminiResponse::class.java)
-
-    private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
 
     /**
      * Process a meal description (e.g. "3 ovos mexidos, 2 fatias de pão integral e 1 xícara de café com leite")
-     * and calculate estimated calories, proteins, carbohydrates, fats, and dietary advice with Gemini API.
+     * and estimate nutrients locally; values are approximate.
      */
     suspend fun analyzeMealDescription(
         mealText: String,
         mealType: String,
         userProfile: UserProfile
     ): MealAnalysisResult = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val goalStr = userProfile.goal.label
-
-        val prompt = """
-            Você é um nutricionista esportivo de alto rendimento.
-            Analise a seguinte refeição informada pelo usuário e forneça uma estimativa detalhada e precisa de calorias e macronutrientes:
-            
-            Informações do Usuário:
-            - Peso: ${userProfile.currentWeightKg}kg | Altura: ${userProfile.heightCm}cm | Meta: $goalStr
-            - Tipo de Refeição: $mealType
-            - Descrição da Refeição: "$mealText"
-            
-            Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown, sem crases ```json) com a seguinte estrutura:
-            {
-                "title": "Nome resumido da refeição",
-                "estimatedCalories": 450,
-                "proteinGrams": 32.5,
-                "carbsGrams": 40.0,
-                "fatsGrams": 14.0,
-                "fiberGrams": 5.0,
-                "healthRating": "Excelente",
-                "summary": "Resumo nutricional de 2 a 3 frases sobre o impacto dessa refeição na meta de $goalStr.",
-                "suggestions": [
-                    "Dica 1 para otimizar os macros",
-                    "Dica 2 sobre timing ou hidratação"
-                ]
-            }
-        """.trimIndent()
-
-        if (apiKey.isNotBlank() && apiKey != "MY_GEMINI_API_KEY") {
-            try {
-                val geminiReq = GeminiRequest(
-                    contents = listOf(
-                        GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                    )
-                )
-                val jsonBody = requestAdapter.toJson(geminiReq)
-                val mediaType = "application/json; charset=utf-8".toMediaType()
-                val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                    .post(jsonBody.toRequestBody(mediaType))
-                    .build()
-
-                val response = okHttpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val responseBodyStr = response.body?.string() ?: ""
-                    val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                    val rawText = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                    if (!rawText.isNullOrBlank()) {
-                        // Extract JSON substring
-                        val cleanJson = rawText.substringAfter("{").substringBeforeLast("}")
-                        val parsed = JSONObject("{$cleanJson}")
-                        val suggestionsList = mutableListOf<String>()
-                        val sugArray = parsed.optJSONArray("suggestions")
-                        if (sugArray != null) {
-                            for (i in 0 until sugArray.length()) {
-                                suggestionsList.add(sugArray.getString(i))
-                            }
-                        }
-                        return@withContext MealAnalysisResult(
-                            title = parsed.optString("title", mealType),
-                            estimatedCalories = parsed.optInt("estimatedCalories", 400),
-                            proteinGrams = parsed.optDouble("proteinGrams", 25.0),
-                            carbsGrams = parsed.optDouble("carbsGrams", 35.0),
-                            fatsGrams = parsed.optDouble("fatsGrams", 12.0),
-                            fiberGrams = parsed.optDouble("fiberGrams", 4.0),
-                            healthRating = parsed.optString("healthRating", "Equilibrado"),
-                            summary = parsed.optString("summary", "Refeição nutritiva para suporte de energia e recuperação muscular."),
-                            suggestions = if (suggestionsList.isNotEmpty()) suggestionsList else listOf("Beba 400ml de água para auxiliar a digestão.")
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback to offline rule-based calculation
-            }
-        }
         fallbackMealCalculation(mealText, mealType, userProfile)
     }
 
@@ -251,139 +131,14 @@ class GeminiCalorieService {
         userProfile: UserProfile,
         recentCardio: CardioSession? = null
     ): String = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val weight = userProfile.currentWeightKg
-        val goalStr = when (userProfile.goal) {
-            FitnessGoal.GANHO_PESO_HIPERTROFIA -> "Ganho de Massa Muscular / Hipertrofia"
-            FitnessGoal.PERDA_PESO_EMAGRECIMENTO -> "Perda de Peso / Emagrecimento"
-            FitnessGoal.DEFINICAO_MUSCULAR -> "Definição Muscular"
-            FitnessGoal.CONDICIONAMENTO_GERAL -> "Condicionamento Geral & Saúde"
-        }
-
-        val durationMinutes = (workout.durationSeconds / 60).coerceAtLeast(1)
-        val volumeTotal = workout.totalWeightLiftedKg
-        val rpe = workout.perceivedExertion.coerceIn(1, 10)
-
-        val prompt = """
-            Você é um especialista renomado em Fisiologia do Exercício, Bioenergética, Musculação e Nutrição Esportiva.
-            Analise detalhadamente os dados do treino realizado pelo atleta e calcule uma estimativa precisa do gasto calórico com base na intensidade reportada (Escala RPE de Percepção de Esforço):
-
-            📋 DADOS DO ATLETA:
-            - Peso Corporal: ${weight} kg | Altura: ${userProfile.heightCm} cm | Idade: ${userProfile.age} anos
-            - Objetivo Principal: $goalStr
-            - Local do Treino: ${workout.location}
-
-            🏋️ DADOS DA SESSÃO DE TREINO:
-            - Treino: ${workout.title}
-            - Duração Ativa: $durationMinutes minutos (${workout.durationSeconds}s)
-            - Intensidade Reportada (RPE - Percepção de Esforço): $rpe / 10
-            - Carga Total Levantada (Volume Load): ${volumeTotal.toInt()} kg
-            - Exercícios e Séries Concluídas: ${workout.exercisesDoneJson}
-            ${if (recentCardio != null) "- Cardio Concomitante: ${recentCardio.type.title}, ${recentCardio.durationMinutes} min, intensidade ${recentCardio.intensity.label}" else ""}
-
-            Por favor, estruture a resposta de forma profissional, clara e motivadora em Português do Brasil com as seguintes seções:
-            1. 🔥 **Gasto Calórico Estimado Total (kcal)**: 
-               - Detalhe o gasto na musculação (usando equivalentes metabólicos MET ajustados para RPE $rpe/10).
-               - Detalhe o Efeito Térmico Residual / Queima Pós-Treino (EPOC - Excess Post-exercise Oxygen Consumption) decorrente do volume (${volumeTotal.toInt()}kg) e da intensidade ($rpe/10).
-               - Total combinado em calorias (kcal).
-            2. ⚡ **Avaliação de Intensidade & Volume (RPE $rpe/10)**:
-               - Análise fisiológica da relação tempo sob tensão vs sobrecarga mecânica para a meta de $goalStr.
-            3. 📈 **Estratégia de Progressão & Sobrecarga**:
-               - Dica prática para o próximo treino (ajuste de peso, densidade de descanso, cadência).
-            4. 🥗 **Recomendação Nutricional & Recuperação**:
-               - Janela anabólica/recuperação: quantidade ideal de proteínas (em gramas) e carboidratos no pós-treino para um atleta de ${weight}kg com meta de $goalStr.
-            
-            Use formatação elegante com títulos, marcadores e emojis.
-        """.trimIndent()
-
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext fallbackWorkoutCalculation(workout, userProfile, recentCardio)
-        }
-
-        try {
-            val geminiReq = GeminiRequest(
-                contents = listOf(
-                    GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                )
-            )
-            val jsonBody = requestAdapter.toJson(geminiReq)
-            val mediaType = "application/json; charset=utf-8".toMediaType()
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                .post(jsonBody.toRequestBody(mediaType))
-                .build()
-
-            val response = okHttpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val responseBodyStr = response.body?.string() ?: ""
-                val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                val text = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                if (!text.isNullOrBlank()) {
-                    return@withContext text
-                }
-            }
-            fallbackWorkoutCalculation(workout, userProfile, recentCardio)
-        } catch (e: Exception) {
-            fallbackWorkoutCalculation(workout, userProfile, recentCardio)
-        }
+        fallbackWorkoutCalculation(workout, userProfile, recentCardio)
     }
 
     suspend fun evaluateCardioCalories(
         cardio: CardioSession,
         userProfile: UserProfile
     ): String = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val weight = userProfile.currentWeightKg
-        val goalStr = userProfile.goal.label
-
-        val prompt = """
-            Você é um especialista em cardiologia esportiva e biomecânica.
-            Avalie esta sessão de cardio do atleta e calcule a estimativa de gasto calórico e benefícios:
-
-            Atleta: ${weight}kg, Meta: $goalStr
-            Tipo de Cardio: ${cardio.type.title}
-            Duração: ${cardio.durationMinutes} minutos
-            Intensidade: ${cardio.intensity.label}
-            Distância: ${cardio.distanceKm?.let { "${it} km" } ?: "Não informada"}
-            Frequência Cardíaca Média: ${cardio.avgHeartRateBpm?.let { "$it bpm" } ?: "Não monitorada"}
-            Local: ${cardio.location}
-
-            Forneça:
-            1. 🔥 Gasto Calórico Total Estimado (com base no MET da atividade e peso)
-            2. 🫀 Zona Cardiorrespiratória & Impacto na meta ($goalStr)
-            3. 💡 Dica para a próxima sessão de cardio (cadência/ritmo).
-        """.trimIndent()
-
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext fallbackCardioCalculation(cardio, userProfile)
-        }
-
-        try {
-            val geminiReq = GeminiRequest(
-                contents = listOf(
-                    GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                )
-            )
-            val jsonBody = requestAdapter.toJson(geminiReq)
-            val mediaType = "application/json; charset=utf-8".toMediaType()
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                .post(jsonBody.toRequestBody(mediaType))
-                .build()
-
-            val response = okHttpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val responseBodyStr = response.body?.string() ?: ""
-                val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                val text = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                if (!text.isNullOrBlank()) {
-                    return@withContext text
-                }
-            }
-            fallbackCardioCalculation(cardio, userProfile)
-        } catch (e: Exception) {
-            fallbackCardioCalculation(cardio, userProfile)
-        }
+        fallbackCardioCalculation(cardio, userProfile)
     }
 
     suspend fun getPersonalizedAICoachAdvice(
@@ -392,48 +147,7 @@ class GeminiCalorieService {
         totalVolumeKg: Double,
         totalCardioMinutes: Int
     ): String = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val prompt = """
-            Você é o Coach de IA do aplicativo FitPr09.
-            O atleta possui as seguintes métricas:
-            - Nome: ${userProfile.name}, Peso Atual: ${userProfile.currentWeightKg}kg, Meta: ${userProfile.targetWeightKg}kg (${userProfile.goal.label})
-            - Histórico: $completedWorkoutsCount treinos concluídos, ${totalVolumeKg.toInt()} kg totais levantados, $totalCardioMinutes min de cardio acumulados.
-            - Meta semanal: ${userProfile.weeklyGoalDays} dias de treino.
-
-            Escreva uma análise rápida e personalizada sobre a evolução dele, sugerindo ajuste de calorias/dieta, hidratação e estratégia para atingir a meta (${userProfile.goal.label}).
-            Use tom motivador, profissional e direto.
-        """.trimIndent()
-
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            return@withContext "Para sua meta de ${userProfile.goal.label}, continue mantendo regularidade nos treinos de musculação e cardio. Mantenha boa ingestão proteica diária (~2g/kg) e hidratação de ao menos 35ml por kg de peso corporal."
-        }
-
-        try {
-            val geminiReq = GeminiRequest(
-                contents = listOf(
-                    GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                )
-            )
-            val jsonBody = requestAdapter.toJson(geminiReq)
-            val mediaType = "application/json; charset=utf-8".toMediaType()
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                .post(jsonBody.toRequestBody(mediaType))
-                .build()
-
-            val response = okHttpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                val responseBodyStr = response.body?.string() ?: ""
-                val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                val text = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                if (!text.isNullOrBlank()) {
-                    return@withContext text
-                }
-            }
-            "Excelente dedicação! Continue focado na sobrecarga progressiva e na consistência semanal para atingir ${userProfile.targetWeightKg}kg."
-        } catch (e: Exception) {
-            "Excelente dedicação! Continue focado na sobrecarga progressiva e na consistência semanal para atingir ${userProfile.targetWeightKg}kg."
-        }
+        "Resumo local: $completedWorkoutsCount treinos registrados e $totalCardioMinutes min de cardio. Use o histórico e a recuperação para ajustar a próxima sessão."
     }
 
     private fun fallbackWorkoutCalculation(
@@ -523,145 +237,12 @@ class GeminiCalorieService {
     }
 
     /**
-     * Generate custom workout routine tailored to user request, equipment and fitness goal using Gemini API
+     * Generate a local workout suggestion from preset rules
      */
     suspend fun generateAIWorkoutRoutine(
         prompt: String,
         userProfile: UserProfile
     ): AIWorkoutPlanResult = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val goalStr = userProfile.goal.label
-
-        val systemPrompt = """
-            Você é um mestre em Fisiologia do Exercício, Biomecânica e Preparação Física de Alto Rendimento.
-            Crie uma ficha de treino personalizada e altamente eficiente com base na solicitação do atleta.
-
-            Informações do Atleta:
-            - Peso: ${userProfile.currentWeightKg} kg | Meta: $goalStr | Local habitual: ${userProfile.defaultGymLocation}
-            - Solicitação do Treino: "$prompt"
-
-            Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown, sem crases ```json) com a seguinte estrutura:
-            {
-                "title": "Nome do Treino (ex: Costas & Bíceps Hipertrofia Intensa)",
-                "subtitle": "Subtítulo curto (ex: Foco em dorsal e pico de contração)",
-                "category": "HIPERTROFIA",
-                "durationMinutes": 45,
-                "description": "Descrição fisiológica de 2 frases sobre os estímulos propostos.",
-                "aiBiomechanicalTips": [
-                    "Dica 1 sobre cadência e ativação escapular",
-                    "Dica 2 sobre respiração e tempo sob tensão"
-                ],
-                "exercises": [
-                    {
-                        "exerciseId": 1,
-                        "exerciseName": "Puxada Frontal na Polia",
-                        "muscleGroup": "Costas",
-                        "setsCount": 4,
-                        "reps": 10,
-                        "weightKg": 50.0,
-                        "targetRestSeconds": 60,
-                        "notes": "Puxe com os cotovelos apontando para o chão e pause 1s na contração máxima."
-                    }
-                ]
-            }
-        """.trimIndent()
-
-        if (apiKey.isNotBlank() && apiKey != "MY_GEMINI_API_KEY") {
-            try {
-                val geminiReq = GeminiRequest(
-                    contents = listOf(
-                        GeminiContent(parts = listOf(GeminiPart(text = systemPrompt)))
-                    )
-                )
-                val jsonBody = requestAdapter.toJson(geminiReq)
-                val mediaType = "application/json; charset=utf-8".toMediaType()
-                val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                    .post(jsonBody.toRequestBody(mediaType))
-                    .build()
-
-                val response = okHttpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val responseBodyStr = response.body?.string() ?: ""
-                    val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                    val rawText = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                    if (!rawText.isNullOrBlank()) {
-                        val cleanJson = rawText.substringAfter("{").substringBeforeLast("}")
-                        val parsed = JSONObject("{$cleanJson}")
-
-                        val title = parsed.optString("title", "Treino Gerado por IA")
-                        val subtitle = parsed.optString("subtitle", "Personalizado para sua meta")
-                        val categoryStr = parsed.optString("category", "HIPERTROFIA")
-                        val category = try {
-                            WorkoutCategory.valueOf(categoryStr)
-                        } catch (_: Exception) {
-                            WorkoutCategory.PERSONALIZADO
-                        }
-                        val duration = parsed.optInt("durationMinutes", 45)
-                        val description = parsed.optString("description", "Treino montado pela inteligência artificial com base no seu objetivo.")
-
-                        val tipsList = mutableListOf<String>()
-                        val tipsArr = parsed.optJSONArray("aiBiomechanicalTips")
-                        if (tipsArr != null) {
-                            for (i in 0 until tipsArr.length()) {
-                                tipsList.add(tipsArr.getString(i))
-                            }
-                        }
-
-                        val exercisesList = mutableListOf<WorkoutExercisePlan>()
-                        val exercisesArr = parsed.optJSONArray("exercises")
-                        if (exercisesArr != null) {
-                            for (i in 0 until exercisesArr.length()) {
-                                val exObj = exercisesArr.getJSONObject(i)
-                                val exName = exObj.optString("exerciseName", "Exercício ${i + 1}")
-                                val mGroup = exObj.optString("muscleGroup", "Geral")
-                                val sCount = exObj.optInt("setsCount", 4).coerceIn(2, 6)
-                                val reps = exObj.optInt("reps", 10).coerceIn(4, 25)
-                                val weight = exObj.optDouble("weightKg", 20.0)
-                                val rest = exObj.optInt("targetRestSeconds", 60)
-                                val notes = exObj.optString("notes", "")
-
-                                val sets = (1..sCount).map { sNum ->
-                                    ExerciseSetEntry(
-                                        setNumber = sNum,
-                                        weightKg = weight,
-                                        reps = reps,
-                                        isCompleted = false,
-                                        restSeconds = rest
-                                    )
-                                }
-
-                                exercisesList.add(
-                                    WorkoutExercisePlan(
-                                        exerciseId = (i + 100).toLong(),
-                                        exerciseName = exName,
-                                        muscleGroup = mGroup,
-                                        sets = sets,
-                                        targetRestSeconds = rest,
-                                        notes = notes
-                                    )
-                                )
-                            }
-                        }
-
-                        if (exercisesList.isNotEmpty()) {
-                            return@withContext AIWorkoutPlanResult(
-                                title = title,
-                                subtitle = subtitle,
-                                category = category,
-                                durationMinutes = duration,
-                                description = description,
-                                exercises = exercisesList,
-                                aiBiomechanicalTips = if (tipsList.isNotEmpty()) tipsList else listOf("Controle a fase excêntrica por 2 segundos.")
-                            )
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback to offline rule-based workout builder
-            }
-        }
-
         fallbackAIWorkoutGeneration(prompt, userProfile)
     }
 
@@ -673,86 +254,6 @@ class GeminiCalorieService {
         userProfile: UserProfile,
         contextSummary: String
     ): AICoachMessage = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val goalStr = userProfile.goal.label
-
-        val prompt = """
-            Você é o Coach IA do FitPr09, um especialista de elite em musculação, biomecânica, nutrição esportiva e hipertrofia.
-            Responda de forma altamente prática, precisa e motivadora à dúvida do atleta:
-
-            Perfil do Atleta:
-            - Nome: ${userProfile.name} | Peso: ${userProfile.currentWeightKg}kg | Altura: ${userProfile.heightCm}cm | Meta: $goalStr
-            - Contexto atual: $contextSummary
-            - Pergunta do Atleta: "$userQuery"
-
-            Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown, sem crases ```json) com a seguinte estrutura:
-            {
-                "answer": "Texto completo e detalhado da resposta em Português do Brasil com explicações claras.",
-                "keyPoints": [
-                    "Ponto chave 1 prático para aplicar hoje",
-                    "Ponto chave 2 sobre segurança ou execução"
-                ],
-                "suggestedFollowUps": [
-                    "Pergunta sugerida de continuação 1",
-                    "Pergunta sugerida de continuação 2"
-                ]
-            }
-        """.trimIndent()
-
-        if (apiKey.isNotBlank() && apiKey != "MY_GEMINI_API_KEY") {
-            try {
-                val geminiReq = GeminiRequest(
-                    contents = listOf(
-                        GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                    )
-                )
-                val jsonBody = requestAdapter.toJson(geminiReq)
-                val mediaType = "application/json; charset=utf-8".toMediaType()
-                val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                    .post(jsonBody.toRequestBody(mediaType))
-                    .build()
-
-                val response = okHttpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val responseBodyStr = response.body?.string() ?: ""
-                    val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                    val rawText = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                    if (!rawText.isNullOrBlank()) {
-                        val cleanJson = rawText.substringAfter("{").substringBeforeLast("}")
-                        val parsed = JSONObject("{$cleanJson}")
-
-                        val answer = parsed.optString("answer", "")
-                        val keyPoints = mutableListOf<String>()
-                        val kpArr = parsed.optJSONArray("keyPoints")
-                        if (kpArr != null) {
-                            for (i in 0 until kpArr.length()) {
-                                keyPoints.add(kpArr.getString(i))
-                            }
-                        }
-                        val followUps = mutableListOf<String>()
-                        val fuArr = parsed.optJSONArray("suggestedFollowUps")
-                        if (fuArr != null) {
-                            for (i in 0 until fuArr.length()) {
-                                followUps.add(fuArr.getString(i))
-                            }
-                        }
-
-                        if (answer.isNotBlank()) {
-                            return@withContext AICoachMessage(
-                                sender = AICoachSender.COACH,
-                                text = answer,
-                                keyPoints = keyPoints,
-                                suggestedFollowUps = followUps
-                            )
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback to heuristic coach answer
-            }
-        }
-
         fallbackAICoachAnswer(userQuery, userProfile)
     }
 
@@ -761,7 +262,7 @@ class GeminiCalorieService {
         return when {
             lower.contains("costa") || lower.contains("bicep") || lower.contains("bíceps") || lower.contains("puxar") -> {
                 AIWorkoutPlanResult(
-                    title = "Costas & Bíceps Hipertrofia IA",
+                    title = "Costas & Bíceps Hipertrofia",
                     subtitle = "Foco em largura dorsal e densidade de bíceps",
                     category = WorkoutCategory.HIPERTROFIA,
                     durationMinutes = 45,
@@ -771,17 +272,17 @@ class GeminiCalorieService {
                         "Concentre a força nos cotovelos para diminuir o recrutamento excessivo do antebraço."
                     ),
                     exercises = listOf(
-                        createExercisePlan("Puxada Frontal na Polia", "Costas", 4, 10, 45.0, 60, "Tronco estável e 1s de isometria embaixo."),
-                        createExercisePlan("Remada Curvada com Barra", "Costas", 4, 8, 50.0, 75, "Mantenha a coluna neutra e puxe na direção do umbigo."),
-                        createExercisePlan("Remada Baixa no Triângulo", "Costas", 3, 12, 40.0, 60, "Alongue a dorsal na fase excêntrica."),
-                        createExercisePlan("Rosca Direta com Barra W", "Bíceps", 3, 10, 20.0, 60, "Cotovelos fixos junto ao tronco."),
-                        createExercisePlan("Rosca Martelo com Halteres", "Bíceps", 3, 12, 12.0, 45, "Foco no braquial e braquiorradial.")
+                        createExercisePlan("Puxada Frontal na Polia", "Costas", 4, 10, 0.0, 60, "Tronco estável e 1s de isometria embaixo."),
+                        createExercisePlan("Remada Curvada com Barra", "Costas", 4, 8, 0.0, 75, "Mantenha a coluna neutra e puxe na direção do umbigo."),
+                        createExercisePlan("Remada Baixa no Triângulo", "Costas", 3, 12, 0.0, 60, "Alongue a dorsal na fase excêntrica."),
+                        createExercisePlan("Rosca Direta com Barra W", "Bíceps", 3, 10, 0.0, 60, "Cotovelos fixos junto ao tronco."),
+                        createExercisePlan("Rosca Martelo com Halteres", "Bíceps", 3, 12, 0.0, 45, "Foco no braquial e braquiorradial.")
                     )
                 )
             }
             lower.contains("perna") || lower.contains("quadriceps") || lower.contains("gluteo") || lower.contains("glúteo") -> {
                 AIWorkoutPlanResult(
-                    title = "Inferiores & Quadríceps Turbo IA",
+                    title = "Inferiores & Quadríceps Turbo",
                     subtitle = "Foco em cadeia anterior e glúteos",
                     category = WorkoutCategory.HIPERTROFIA,
                     durationMinutes = 50,
@@ -791,17 +292,17 @@ class GeminiCalorieService {
                         "Mantenha os joelhos alinhados com a ponta dos pés durante toda a trajetória."
                     ),
                     exercises = listOf(
-                        createExercisePlan("Agachamento Livre com Barra", "Quadríceps (Pernas)", 4, 8, 60.0, 90, "Base firme e descida abaixo de 90 graus."),
-                        createExercisePlan("Leg Press 45°", "Quadríceps (Pernas)", 4, 10, 140.0, 75, "Pés na largura dos ombros sem travar os joelhos no topo."),
-                        createExercisePlan("Cadeira Extensora", "Quadríceps (Pernas)", 3, 12, 45.0, 60, "Pico de contração de 1s no topo."),
-                        createExercisePlan("Mesa Flexora", "Posterior & Glúteos", 4, 10, 35.0, 60, "Controle a volta sem deixar o peso bater."),
-                        createExercisePlan("Panturrilha em Pé na Máquina", "Panturrilhas", 4, 15, 50.0, 45, "Amplitude máxima na flexão plantar.")
+                        createExercisePlan("Agachamento Livre com Barra", "Quadríceps (Pernas)", 4, 8, 0.0, 90, "Base firme e descida abaixo de 90 graus."),
+                        createExercisePlan("Leg Press 45°", "Quadríceps (Pernas)", 4, 10, 0.0, 75, "Pés na largura dos ombros sem travar os joelhos no topo."),
+                        createExercisePlan("Cadeira Extensora", "Quadríceps (Pernas)", 3, 12, 0.0, 60, "Pico de contração de 1s no topo."),
+                        createExercisePlan("Mesa Flexora", "Posterior & Glúteos", 4, 10, 0.0, 60, "Controle a volta sem deixar o peso bater."),
+                        createExercisePlan("Panturrilha em Pé na Máquina", "Panturrilhas", 4, 15, 0.0, 45, "Amplitude máxima na flexão plantar.")
                     )
                 )
             }
             lower.contains("ombro") || lower.contains("deltoide") || lower.contains("deltóide") -> {
                 AIWorkoutPlanResult(
-                    title = "Ombros & Abdômen 3D IA",
+                    title = "Ombros & Abdômen 3D",
                     subtitle = "Construção de deltoides densos e core blindado",
                     category = WorkoutCategory.HIPERTROFIA,
                     durationMinutes = 40,
@@ -811,16 +312,16 @@ class GeminiCalorieService {
                         "Evite elevar os trapézios na fase concêntrica."
                     ),
                     exercises = listOf(
-                        createExercisePlan("Desenvolvimento com Halteres", "Ombros", 4, 8, 18.0, 75, "Cotovelos a 75 graus do tronco."),
-                        createExercisePlan("Elevação Lateral com Halteres", "Ombros", 4, 12, 10.0, 60, "Movimento suave sem impulso corporal."),
-                        createExercisePlan("Crucifixo Invertido na Máquina", "Ombros", 3, 12, 35.0, 60, "Ativação do deltoide posterior."),
-                        createExercisePlan("Abdominal Crunch na Polia", "Abdômen", 4, 15, 30.0, 45, "Curvatura da coluna torácica sem puxar o pescoço.")
+                        createExercisePlan("Desenvolvimento com Halteres", "Ombros", 4, 8, 0.0, 75, "Cotovelos a 75 graus do tronco."),
+                        createExercisePlan("Elevação Lateral com Halteres", "Ombros", 4, 12, 0.0, 60, "Movimento suave sem impulso corporal."),
+                        createExercisePlan("Crucifixo Invertido na Máquina", "Ombros", 3, 12, 0.0, 60, "Ativação do deltoide posterior."),
+                        createExercisePlan("Abdominal Crunch na Polia", "Abdômen", 4, 15, 0.0, 45, "Curvatura da coluna torácica sem puxar o pescoço.")
                     )
                 )
             }
             lower.contains("casa") || lower.contains("sem peso") || lower.contains("viagem") || lower.contains("calistenia") -> {
                 AIWorkoutPlanResult(
-                    title = "Full Body Funcional Sem Peso IA",
+                    title = "Full Body Funcional Sem Peso",
                     subtitle = "Treino de alta intensidade com peso do corpo",
                     category = WorkoutCategory.FULLBODY,
                     durationMinutes = 35,
@@ -841,7 +342,7 @@ class GeminiCalorieService {
             else -> {
                 // Default: Peito, Ombros e Tríceps (Push Day)
                 AIWorkoutPlanResult(
-                    title = "Peito, Ombros & Tríceps Hipertrofia IA",
+                    title = "Peito, Ombros & Tríceps Hipertrofia",
                     subtitle = "Push Day de alta eficiência biomecânica",
                     category = WorkoutCategory.HIPERTROFIA,
                     durationMinutes = 45,
@@ -851,11 +352,11 @@ class GeminiCalorieService {
                         "Evite estender totalmente o cotovelo no topo para manter a tensão constante no músculo-alvo."
                     ),
                     exercises = listOf(
-                        createExercisePlan("Supino Reto com Barra", "Peito", 4, 8, 60.0, 90, "Toque suave no peito e subida explosiva."),
-                        createExercisePlan("Supino Inclinado com Halteres", "Peito", 4, 10, 22.0, 75, "Banco a 30 graus para foco no feixe clavicular."),
-                        createExercisePlan("Crucifixo no Crossover", "Peito", 3, 12, 15.0, 60, "Abra os braços sentindo o alongamento do peito."),
-                        createExercisePlan("Desenvolvimento Militar", "Ombros", 3, 10, 30.0, 60, "Barra passando rente ao rosto."),
-                        createExercisePlan("Tríceps na Polia com Corda", "Tríceps", 4, 12, 25.0, 45, "Abra a corda no final da extensão.")
+                        createExercisePlan("Supino Reto com Barra", "Peito", 4, 8, 0.0, 90, "Toque suave no peito e subida explosiva."),
+                        createExercisePlan("Supino Inclinado com Halteres", "Peito", 4, 10, 0.0, 75, "Banco a 30 graus para foco no feixe clavicular."),
+                        createExercisePlan("Crucifixo no Crossover", "Peito", 3, 12, 0.0, 60, "Abra os braços sentindo o alongamento do peito."),
+                        createExercisePlan("Desenvolvimento Militar", "Ombros", 3, 10, 0.0, 60, "Barra passando rente ao rosto."),
+                        createExercisePlan("Tríceps na Polia com Corda", "Tríceps", 4, 12, 0.0, 45, "Abra a corda no final da extensão.")
                     )
                 )
             }
@@ -969,122 +470,13 @@ class GeminiCalorieService {
         workoutSessions: List<WorkoutSession>,
         cardioSessions: List<CardioSession>
     ): VolumeNutritionEvaluationResult = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val completedSessions = workoutSessions.filter { it.status == com.example.data.model.SessionStatus.COMPLETED }
-        val totalVolumeKg = completedSessions.sumOf { it.totalWeightLiftedKg }
-        val totalWorkoutMinutes = completedSessions.sumOf { it.durationSeconds / 60 }
-        val totalWorkoutsCount = completedSessions.size
-        val avgVolumePerSession = if (totalWorkoutsCount > 0) totalVolumeKg / totalWorkoutsCount else 0.0
-        val totalCardioMinutes = cardioSessions.sumOf { it.durationMinutes }
-        val totalCardioCalories = cardioSessions.sumOf { it.caloriesBurned }
-
-        val weight = userProfile.currentWeightKg
-        val height = userProfile.heightCm
-        val goalStr = userProfile.goal.label
-
-        val prompt = """
-            Você é um nutricionista esportivo de elite e fisiologista do exercício.
-            Avalie o histórico de volume de treino do atleta e gere uma prescrição nutricional e ajustes dietéticos precisos:
-
-            DADOS BIOMÉTRICOS DO ATLETA:
-            - Peso Atual: ${weight} kg | Altura: ${height} cm
-            - Objetivo Principal: $goalStr
-            - Frequência Planejada: ${userProfile.weeklyGoalDays} dias/semana
-
-            HISTÓRICO REAL DE TREINO REGISTRADO:
-            - Sessões Concluídas no Histórico: $totalWorkoutsCount treinos de musculação
-            - Tonelagem / Volume Total Acumulado: ${String.format(java.util.Locale.US, "%.0f", totalVolumeKg)} kg
-            - Média de Volume por Treino: ${String.format(java.util.Locale.US, "%.0f", avgVolumePerSession)} kg/treino
-            - Tempo Total de Musculação: $totalWorkoutMinutes minutos
-            - Cardio Registrado: $totalCardioMinutes minutos ($totalCardioCalories kcal gastas)
-
-            Retorne EXCLUSIVAMENTE um objeto JSON válido (sem crases ```json, sem markdown) com a seguinte estrutura:
-            {
-                "trainingVolumeSummary": "Resumo do volume (ex: 48.500 kg acumulados em 6 treinos)",
-                "recommendedDailyCalories": 2750,
-                "calorieAdjustmentReason": "Explicação detalhada do superávit ou déficit adequado a este volume de treino",
-                "proteinGrams": 165.0,
-                "proteinPerKg": 2.1,
-                "carbsGrams": 340.0,
-                "carbsPerKg": 4.3,
-                "fatsGrams": 72.0,
-                "fatsPerKg": 0.9,
-                "preWorkoutNutrition": "O que comer 60-90min antes do treino para sustentar esse volume",
-                "postWorkoutNutrition": "O que consumir logo após o treino para máxima síntese proteica e reposição de glicogênio",
-                "hydrationLitres": 3.6,
-                "dietAdjustments": [
-                    "Ajuste específico 1 baseado no volume de carga",
-                    "Ajuste específico 2 para dias pesados vs dias de descanso",
-                    "Ajuste específico 3 sobre ingestão de eletrólitos/micronutrientes",
-                    "Ajuste específico 4 de suplementação recomendada (creatina, etc.)"
-                ],
-                "volumeInsight": "Análise fisiológica conectando o volume acumulado de carga à necessidade energética e hipertrofia."
-            }
-        """.trimIndent()
-
-        if (apiKey.isNotBlank() && apiKey != "MY_GEMINI_API_KEY") {
-            try {
-                val geminiReq = GeminiRequest(
-                    contents = listOf(
-                        GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                    )
-                )
-                val jsonBody = requestAdapter.toJson(geminiReq)
-                val mediaType = "application/json; charset=utf-8".toMediaType()
-                val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                    .post(jsonBody.toRequestBody(mediaType))
-                    .build()
-
-                val response = okHttpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val responseBodyStr = response.body?.string() ?: ""
-                    val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                    val rawText = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                    if (!rawText.isNullOrBlank()) {
-                        val cleanJson = rawText.substringAfter("{").substringBeforeLast("}")
-                        val parsed = JSONObject("{$cleanJson}")
-                        val adjustments = mutableListOf<String>()
-                        val adjArray = parsed.optJSONArray("dietAdjustments")
-                        if (adjArray != null) {
-                            for (i in 0 until adjArray.length()) {
-                                adjustments.add(adjArray.getString(i))
-                            }
-                        }
-                        return@withContext VolumeNutritionEvaluationResult(
-                            title = "Avaliação Nutricional Baseada no Volume",
-                            trainingVolumeSummary = parsed.optString(
-                                "trainingVolumeSummary",
-                                "${String.format(java.util.Locale.US, "%.0f", totalVolumeKg)} kg acumulados"
-                            ),
-                            recommendedDailyCalories = parsed.optInt("recommendedDailyCalories", 2700),
-                            calorieAdjustmentReason = parsed.optString(
-                                "calorieAdjustmentReason",
-                                "Ajuste calórico calculado para suportar a demanda energética do seu volume de treino."
-                            ),
-                            proteinGrams = parsed.optDouble("proteinGrams", weight * 2.0),
-                            proteinPerKg = parsed.optDouble("proteinPerKg", 2.0),
-                            carbsGrams = parsed.optDouble("carbsGrams", weight * 4.0),
-                            carbsPerKg = parsed.optDouble("carbsPerKg", 4.0),
-                            fatsGrams = parsed.optDouble("fatsGrams", weight * 0.9),
-                            fatsPerKg = parsed.optDouble("fatsPerKg", 0.9),
-                            preWorkoutNutrition = parsed.optString("preWorkoutNutrition", "Carboidratos complexos e proteína magra 1h antes."),
-                            postWorkoutNutrition = parsed.optString("postWorkoutNutrition", "Whey protein e carboidrato de rápida absorção."),
-                            hydrationLitres = parsed.optDouble("hydrationLitres", (weight * 0.045).coerceAtLeast(3.0)),
-                            dietAdjustments = if (adjustments.isNotEmpty()) adjustments else defaultDietAdjustments(userProfile, totalVolumeKg),
-                            volumeInsight = parsed.optString(
-                                "volumeInsight",
-                                "O volume de carga exige reposição consistente de glicogênio para manter o ganho de força progressivo."
-                            ),
-                            isFromGeminiAI = true
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback to scientific formula
-            }
-        }
-        fallbackVolumeNutritionCalculation(userProfile, totalVolumeKg, totalWorkoutsCount, totalCardioMinutes)
+        val completed = workoutSessions.filter { it.status == com.example.data.model.SessionStatus.COMPLETED }
+        fallbackVolumeNutritionCalculation(
+            userProfile,
+            completed.sumOf { it.totalWeightLiftedKg },
+            completed.size,
+            cardioSessions.sumOf { it.durationMinutes }
+        )
     }
 
     private fun fallbackVolumeNutritionCalculation(
@@ -1171,105 +563,6 @@ class GeminiCalorieService {
         muscleGroup: String,
         equipment: String
     ): ExerciseExecutionGuideResult = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY
-        val prompt = """
-            Você é um cinesiologista e treinador de musculação de elite.
-            Gere uma descrição minuciosa, científica e didática da execução correta do seguinte exercício:
-
-            - Exercício: $exerciseName
-            - Grupo Muscular Alvo: $muscleGroup
-            - Equipamento: $equipment
-
-            Retorne EXCLUSIVAMENTE um objeto JSON válido (sem crases ```json, sem markdown) com a seguinte estrutura:
-            {
-                "exerciseName": "$exerciseName",
-                "targetMuscle": "Músculo primário e sinergistas",
-                "equipment": "$equipment",
-                "setupInstructions": [
-                    "Passo 1 do posicionamento inicial e pegada",
-                    "Passo 2 do alinhamento do tronco e estabilidade dos pés",
-                    "Passo 3 da ativação de escápulas e abdômen"
-                ],
-                "executionSteps": [
-                    "Fase Excêntrica (descida/alongamento): velocidade, trajeto e controle",
-                    "Ponto de Inversão / Alongamento: ângulo articular seguro",
-                    "Fase Concêntrica (subida/contração): aceleração intencional sem trancos",
-                    "Pico de Contração: squeeze do músculo alvo no topo"
-                ],
-                "biomechanicsAndBreathing": "Explicação clara da respiração (inspire na descida, expire no esforço) e dos ângulos articulares.",
-                "commonMistakes": [
-                    "Erro comum 1 (e risco de lesão)",
-                    "Erro comum 2 (perda de tensão no músculo alvo)",
-                    "Erro comum 3 (uso excessivo de impulso/inércia)"
-                ],
-                "mindMuscleConnectionTip": "Dica de ouro de conexão mente-músculo para sentir o músculo queimar ao máximo."
-            }
-        """.trimIndent()
-
-        if (apiKey.isNotBlank() && apiKey != "MY_GEMINI_API_KEY") {
-            try {
-                val geminiReq = GeminiRequest(
-                    contents = listOf(
-                        GeminiContent(parts = listOf(GeminiPart(text = prompt)))
-                    )
-                )
-                val jsonBody = requestAdapter.toJson(geminiReq)
-                val mediaType = "application/json; charset=utf-8".toMediaType()
-                val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=$apiKey")
-                    .post(jsonBody.toRequestBody(mediaType))
-                    .build()
-
-                val response = okHttpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val responseBodyStr = response.body?.string() ?: ""
-                    val geminiRes = responseAdapter.fromJson(responseBodyStr)
-                    val rawText = geminiRes?.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-                    if (!rawText.isNullOrBlank()) {
-                        val cleanJson = rawText.substringAfter("{").substringBeforeLast("}")
-                        val parsed = JSONObject("{$cleanJson}")
-
-                        val setupList = mutableListOf<String>()
-                        val setupArr = parsed.optJSONArray("setupInstructions")
-                        if (setupArr != null) {
-                            for (i in 0 until setupArr.length()) setupList.add(setupArr.getString(i))
-                        }
-
-                        val execList = mutableListOf<String>()
-                        val execArr = parsed.optJSONArray("executionSteps")
-                        if (execArr != null) {
-                            for (i in 0 until execArr.length()) execList.add(execArr.getString(i))
-                        }
-
-                        val mistakesList = mutableListOf<String>()
-                        val mistakesArr = parsed.optJSONArray("commonMistakes")
-                        if (mistakesArr != null) {
-                            for (i in 0 until mistakesArr.length()) mistakesList.add(mistakesArr.getString(i))
-                        }
-
-                        return@withContext ExerciseExecutionGuideResult(
-                            exerciseName = parsed.optString("exerciseName", exerciseName),
-                            targetMuscle = parsed.optString("targetMuscle", muscleGroup),
-                            equipment = parsed.optString("equipment", equipment),
-                            setupInstructions = if (setupList.isNotEmpty()) setupList else fallbackSetup(exerciseName),
-                            executionSteps = if (execList.isNotEmpty()) execList else fallbackExecution(exerciseName),
-                            biomechanicsAndBreathing = parsed.optString(
-                                "biomechanicsAndBreathing",
-                                "Inspire na fase excêntrica (descida) controlada em 2-3 segundos; expire na fase concêntrica (subida) mantendo as escápulas estáveis."
-                            ),
-                            commonMistakes = if (mistakesList.isNotEmpty()) mistakesList else fallbackMistakes(exerciseName),
-                            mindMuscleConnectionTip = parsed.optString(
-                                "mindMuscleConnectionTip",
-                                "Concentre-se em puxar ou empurrar a partir do cotovelo, eliminando a tensão desnecessária nos punhos e trapézio."
-                            ),
-                            isFromGeminiAI = true
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback to local biomechanical database
-            }
-        }
         fallbackExerciseGuide(exerciseName, muscleGroup, equipment)
     }
 
