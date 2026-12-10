@@ -489,7 +489,8 @@ fun HomeScreen(
     // Data Export & Backup Dialog
     if (showDataExportDialog) {
         DataExportDialog(
-            userProfile = userProfile,
+            backupManager = viewModel.backupManager,
+            onRestored = { viewModel.initCustomAppointmentsIfNeeded() },
             workoutSessions = workoutSessions,
             cardioSessions = cardioSessions,
             measurements = bodyMeasurements,
