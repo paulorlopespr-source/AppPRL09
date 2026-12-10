@@ -351,7 +351,7 @@ fun HealthConnectDialog(
                                     java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
                                 )
                                 Text(
-                                    "${entry.title?.takeIf { it.isNotBlank() } ?: "Treino"} · ${entry.durationMinutes} min · $whenText · $source",
+                                    "${entry.title?.takeIf { it.isNotBlank() } ?: entry.activityLabel} · ${entry.durationMinutes} min · $whenText · $source",
                                     modifier = Modifier.padding(top = 4.dp), color = TextSecondary
                                 )
                             }
